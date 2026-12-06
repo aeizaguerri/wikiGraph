@@ -11,8 +11,8 @@ import {
 } from "../../src/graph-style.js";
 
 test("clampCap uses the launch cap defaults and inclusive limits", () => {
-  assert.equal(clampCap("not a number"), 500);
-  assert.equal(clampCap(""), 500);
+  assert.equal(clampCap("not a number"), 5000);
+  assert.equal(clampCap(""), 5000);
   assert.equal(clampCap("0"), 1);
   assert.equal(clampCap("1"), 1);
   assert.equal(clampCap("5000"), 5000);
