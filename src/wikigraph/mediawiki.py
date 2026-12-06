@@ -118,6 +118,7 @@ class MediaWikiClient:
             "formatversion": "2",
             "prop": "links",
             "titles": "|".join(titles),
+            "plnamespace": "0",
             "pllimit": "max",
         }
         links_by_title: dict[str, list[ArticleLink]] = {title: [] for title in titles}
@@ -172,16 +173,59 @@ class MediaWikiClient:
                     continuation_identity(params),
                 ),
             )
-            query = body.get("query", {})
-            mapping: dict[str, str] = {
-                entry["from"]: entry["to"] for entry in query.get("normalized", [])
-            }
-            mapping.update(
-                {entry["from"]: entry["to"] for entry in query.get("redirects", [])}
-            )
-            pages_by_title = {page["title"]: page for page in query.get("pages", [])}
+            mapping, pages_by_title = _resolution_facts(body.get("query", {}))
             for original in batch:
                 resolved[original] = self._resolve_one(original, mapping, pages_by_title)
+        return resolved
+
+    async def resolve_link_targets(
+        self, sources: list[str], titles: list[str]
+    ) -> dict[str, ResolvedTitle]:
+        """Resolve Article link `titles` of up to 50 `sources`, 500 targets per request."""
+        if len(sources) > ARTICLE_LINK_BATCH_SIZE:
+            raise ValueError("article link batches cannot exceed 50 Articles")
+        params: dict[str, str] = {
+            "action": "query",
+            "format": "json",
+            "formatversion": "2",
+            "generator": "links",
+            "titles": "|".join(sources),
+            "gplnamespace": "0",
+            "gpllimit": "max",
+            "redirects": "1",
+        }
+        request_identity = normalized_titles(sources)
+        mapping: dict[str, str] = {}
+        pages_by_title: dict[str, dict[str, Any]] = {}
+        while True:
+            body = await self._cached_get(
+                params,
+                ResponseCacheKey(
+                    "redirects", self._language, request_identity,
+                    continuation_identity(params),
+                ),
+            )
+            page_mapping, page_pages = _resolution_facts(body.get("query", {}))
+            mapping.update(page_mapping)
+            pages_by_title.update(page_pages)
+            continuation = body.get("continue")
+            if not continuation:
+                break
+            params = {
+                **params,
+                **{
+                    key: str(value)
+                    for key, value in continuation.items()
+                    if key != "continue"
+                },
+            }
+        resolved = {
+            title: self._resolve_one(title, mapping, pages_by_title)
+            for title in titles
+            if _final_title(title, mapping) in pages_by_title
+        }
+        unlisted = [title for title in titles if title not in resolved]
+        resolved.update(await self.resolve_titles(unlisted))
         return resolved
 
     @staticmethod
@@ -190,11 +234,7 @@ class MediaWikiClient:
         mapping: dict[str, str],
         pages_by_title: dict[str, dict[str, Any]],
     ) -> ResolvedTitle:
-        current = original
-        seen: set[str] = set()
-        while current in mapping and current not in seen:
-            seen.add(current)
-            current = mapping[current]
+        current = _final_title(original, mapping)
         page = pages_by_title.get(current)
         if page is None:
             return ResolvedTitle(current, 0, True)
@@ -303,3 +343,19 @@ class MediaWikiClient:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+
+def _resolution_facts(
+    query: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    mapping = {entry["from"]: entry["to"] for entry in query.get("normalized", [])}
+    mapping.update({entry["from"]: entry["to"] for entry in query.get("redirects", [])})
+    return mapping, {page["title"]: page for page in query.get("pages", [])}
+
+
+def _final_title(title: str, mapping: dict[str, str]) -> str:
+    seen: set[str] = set()
+    while title in mapping and title not in seen:
+        seen.add(title)
+        title = mapping[title]
+    return title

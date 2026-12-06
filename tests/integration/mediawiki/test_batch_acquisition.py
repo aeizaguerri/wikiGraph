@@ -32,14 +32,34 @@ async def test_frontier_links_and_redirects_are_batched_and_continuations_draine
     assert _query(link_requests[0])["titles"] == ["S"]
     assert "plcontinue" in _query(link_requests[1])
 
-    resolve_requests = [
-        request
-        for request in stub.requests
-        if _query(request).get("redirects") == ["1"]
-        and _query(request).get("titles") != ["S"]
+    target_requests = [
+        request for request in stub.requests if _query(request).get("generator") == ["links"]
     ]
-    assert len(resolve_requests) == 1
-    assert _query(resolve_requests[0])["titles"] == ["A|Alias|B"]
+    assert len(target_requests) == 1
+    assert _query(target_requests[0])["titles"] == ["S"]
+    assert _query(target_requests[0])["redirects"] == ["1"]
+
+
+async def test_link_targets_resolve_five_hundred_per_request(client, stub):
+    stub.generator_page_size = 500
+    targets = [f"T{i}" for i in range(501)]
+    stub.add_page("S", [(0, title) for title in targets])
+    for title in targets:
+        stub.add_page(title)
+
+    graph = await fetch_graph(
+        client, await create_run(client, seed="S", depth=1, node_cap=502)
+    )
+
+    assert {node["title"] for node in graph["nodes"]} == {"S", *targets}
+    resolution_requests = [
+        request for request in stub.requests if _query(request).get("redirects") == ["1"]
+    ]
+    assert [_query(request).get("generator") for request in resolution_requests] == [
+        None,
+        ["links"],
+        ["links"],
+    ]
 
 
 async def test_large_frontier_uses_source_batches_of_at_most_fifty(client, stub):

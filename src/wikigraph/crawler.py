@@ -155,6 +155,7 @@ class Crawler:
                 if candidates:
                     truncated |= await self._discover(
                         client,
+                        source_batch,
                         candidates,
                         level,
                         nodes,
@@ -193,6 +194,7 @@ class Crawler:
     async def _discover(
         self,
         client: MediaWikiClient,
+        sources: list[str],
         candidates: list[tuple[str, str]],
         level: int,
         nodes: dict[str, GraphNode],
@@ -202,7 +204,7 @@ class Crawler:
     ) -> bool:
         """Canonicalize candidates and grow the graph. Returns True if truncated."""
         unique_titles = list(dict.fromkeys(title for _, title in candidates))
-        resolved = await client.resolve_titles(unique_titles)
+        resolved = await client.resolve_link_targets(sources, unique_titles)
         truncated = False
         for source, title in candidates:
             resolution = resolved[title]

@@ -11,7 +11,7 @@ uv sync
 uv run uvicorn wikigraph.app:app --reload
 ```
 
-The local default uses in-memory run storage and is for development; its runs do not survive a process restart. Open the API-served UI at <http://127.0.0.1:8000>. Run the Python suite with `uv run pytest`; build the frontend with `npm --prefix frontend ci && npm --prefix frontend run build`. These are commands, not claims that checks have been run for this documentation change.
+The local default uses in-memory run storage and is for development; its runs do not survive a process restart. Set `WIKIGRAPH_USER_AGENT` to a [policy-compliant](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy) value with your contact details, such as `wikiGraph/0.1 (https://example.org/you; you@example.org)`. The built-in default carries no contact, so Wikimedia limits it to 10 requests per minute and a depth-2 crawl spends most of its time waiting out HTTP 429 responses. Open the API-served UI at <http://127.0.0.1:8000>. Run the Python suite with `uv run pytest`; build the frontend with `npm --prefix frontend ci && npm --prefix frontend run build`. These are commands, not claims that checks have been run for this documentation change.
 
 ## Product behavior
 
