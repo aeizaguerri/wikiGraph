@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,30 +30,41 @@ def _step_named(workflow: str, source: str, name: str) -> tuple[int, str]:
     raise AssertionError(f"Missing {source} step: {name}")
 
 
-def test_ci_runs_frontend_and_python_test_levels_in_order_with_browser_diagnostics_scoped() -> None:
+def _job(workflow: str, job_id: str) -> str:
+    jobs = re.split(r"^  (?=[a-z0-9_-]+:\n)", workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
+    for block in jobs:
+        if block.startswith(job_id + ":\n"):
+            return block
+    raise AssertionError(f"Missing CI workflow job: {job_id}")
+
+
+def test_ci_runs_every_test_level_and_browser_tests_the_uploaded_frontend() -> None:
     from pathlib import Path
 
     workflow = Path(".github/workflows/ci.yml").read_text()
-    step_named = lambda name: _step_named(workflow, "CI workflow", name)
+    frontend, python, e2e = (_job(workflow, job) for job in ("frontend", "python", "e2e"))
 
-    install_index, _ = step_named("Install frontend dependencies")
-    frontend_index, frontend = step_named("Run frontend unit tests")
-    build_index, _ = step_named("Build frontend")
-    unit_index, unit = step_named("Run Python unit tests")
-    integration_index, integration = step_named("Run Python integration tests")
-    chromium_index, _ = step_named("Install Chromium for browser tests")
-    e2e_index, e2e = step_named("Run Python end-to-end tests")
-    mypy_index, _ = step_named("Run mypy")
-    worker_index, worker = step_named("Run Cloudflare Worker tests")
+    def step(job: str, name: str) -> tuple[int, str]:
+        return _step_named(job, "CI workflow", name)
 
-    assert install_index < frontend_index < build_index < unit_index < integration_index < chromium_index < e2e_index < mypy_index < worker_index
-    assert "npm --prefix frontend test" in frontend
-    assert "uv run pytest tests/unit" in unit
-    assert "uv run pytest tests/integration" in integration
-    assert "uv run pytest tests/e2e" in e2e
-    assert 'WIKIGRAPH_GRAPH_CLICK_DIAGNOSTICS: "1"' in e2e
-    assert "WIKIGRAPH_GRAPH_CLICK_DIAGNOSTICS" not in unit + integration
-    assert "node --test cloudflare/worker.test.js" in worker
+    assert step(frontend, "Install frontend dependencies")[0] < step(frontend, "Run frontend unit tests")[0] < step(frontend, "Build frontend")[0] < step(frontend, "Upload tested frontend static artifact")[0]
+    assert "npm --prefix frontend test" in step(frontend, "Run frontend unit tests")[1]
+    assert "node --test cloudflare/worker.test.js" in step(frontend, "Run Cloudflare Worker tests")[1]
+    assert "name: frontend-${{ github.sha }}" in step(frontend, "Upload tested frontend static artifact")[1]
+
+    assert "uv run mypy src" in step(python, "Run mypy")[1]
+    assert "uv run pytest tests/unit" in step(python, "Run Python unit tests")[1]
+    assert "uv run pytest tests/integration" in step(python, "Run Python integration tests")[1]
+
+    # Browser tests run against the exact bytes the deploy workflow ships.
+    assert "needs: frontend" in e2e
+    download_index, download = step(e2e, "Download tested frontend static artifact")
+    e2e_index, e2e_step = step(e2e, "Run Python end-to-end tests")
+    assert download_index < e2e_index
+    assert "name: frontend-${{ github.sha }}" in download and "path: src/wikigraph/static" in download
+    assert "uv run pytest tests/e2e" in e2e_step
+    assert 'WIKIGRAPH_GRAPH_CLICK_DIAGNOSTICS: "1"' in e2e_step
+    assert "WIKIGRAPH_GRAPH_CLICK_DIAGNOSTICS" not in frontend + python
 
 
 def run(**overrides: Any) -> dict[str, Any]:
