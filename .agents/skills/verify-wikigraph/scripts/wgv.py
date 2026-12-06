@@ -39,9 +39,25 @@ EVIDENCE = ROOT / "evidence"
 LOGS = ROOT / "logs"
 PY = REPO / ".venv" / "bin" / "python"
 STATIC_INDEX = REPO / "src" / "wikigraph" / "static" / "index.html"
-# Local, git-ignored (.gitignore: `.env.*`) settings for verification servers
-# only, e.g. WIKIGRAPH_USER_AGENT. Not exported to the shell or read by pytest.
-ENV_FILE = REPO / ".env.verify"
+# The main checkout, which is also REPO when this is not a linked worktree.
+MAIN_REPO = Path(
+    subprocess.check_output(
+        ["git", "-C", str(REPO), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        text=True,
+    ).strip()
+).parent
+
+
+def find_env_file() -> Path:
+    """Local, git-ignored (`.env.*`) settings for verification servers only,
+    e.g. WIKIGRAPH_USER_AGENT. Not exported to the shell or read by pytest.
+    Worktrees don't get untracked files, so fall back to the main checkout's."""
+    own = REPO / ".env.verify"
+    shared = MAIN_REPO / ".env.verify"
+    return own if own.is_file() or not shared.is_file() else shared
+
+
+ENV_FILE = find_env_file()
 DEFAULT_USER_AGENT = "wikiGraph/0.1 (educational article-link crawler)"
 
 # Small, fast real-Wikipedia default: depth 1 of Apache Spark (es) is ~1-4
@@ -250,7 +266,7 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     status, _ = http("https://es.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json", timeout=8)
     checks.append(("Wikipedia reachable", status == 200, f"HTTP {status}"))
     checks.append(("User-Agent configured", inst["user_agent_configured"],
-                   "WIKIGRAPH_USER_AGENT set" if inst["user_agent_configured"]
+                   f"WIKIGRAPH_USER_AGENT set (env file: {inst.get('env_file') or 'none'})" if inst["user_agent_configured"]
                    else f"default UA: Wikimedia caps it at ~10 req/min; set it in {ENV_FILE.name}"))
     failed = False
     for label, passed, detail in checks:
