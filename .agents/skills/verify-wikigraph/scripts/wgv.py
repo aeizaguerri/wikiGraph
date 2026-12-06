@@ -1,0 +1,589 @@
+"""wikiGraph verification harness: launch, doctor, drive, stop.
+
+Run through the `wgv` wrapper next to this file, which uses the repo's .venv
+interpreter (Playwright is a dev dependency there).
+
+State:    odd/verify-wikigraph/instances/<name>/   (removed by `stop`)
+Evidence: odd/verify-wikigraph/evidence/<stamp>-<journey>/  (never removed)
+Logs:     odd/verify-wikigraph/logs/<name>-<stamp>.log      (kept after `stop`)
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+REPO = Path(
+    subprocess.check_output(
+        ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--show-toplevel"],
+        text=True,
+    ).strip()
+)
+ROOT = REPO / "odd" / "verify-wikigraph"
+INSTANCES = ROOT / "instances"
+EVIDENCE = ROOT / "evidence"
+LOGS = ROOT / "logs"
+PY = REPO / ".venv" / "bin" / "python"
+STATIC_INDEX = REPO / "src" / "wikigraph" / "static" / "index.html"
+
+# Small, fast real-Wikipedia default: depth 1 of Apache Spark (es) is ~1-4
+# upstream requests and roughly 100-200 nodes.
+DEFAULT_SEED = "Apache Spark"
+
+# Strip anything that could turn this local instance into a production one or
+# point it at a real database.
+STRIP_ENV = re.compile(r"^(WIKIGRAPH_ENV|SUPABASE_.*|DATABASE_URL|PG.*|WIKIGRAPH_OPERATOR_CANCEL_TOKEN)$")
+
+
+# ---------------------------------------------------------------- utilities
+def die(message: str, code: int = 1) -> None:
+    print(f"wgv: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def stamp() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def http(url: str, *, method: str = "GET", body: Any = None, timeout: float = 10) -> tuple[int, str]:
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, method=method)
+    # Wikimedia rejects urllib's default UA with 403; reuse the app's identity.
+    request.add_header("User-Agent", os.environ.get("WIKIGRAPH_USER_AGENT", "wikiGraph/0.1 (educational article-link crawler)"))
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode()
+    except (urllib.error.URLError, OSError) as exc:
+        return 0, str(exc)
+
+
+def instance_dir(name: str) -> Path:
+    return INSTANCES / name
+
+
+def load_instance(name: str) -> dict[str, Any]:
+    path = instance_dir(name) / "instance.json"
+    if not path.is_file():
+        die(f"no instance named {name!r}; run `wgv launch --name {name}` first")
+    return json.loads(path.read_text())
+
+
+def pid_cmdline(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode()
+    except OSError:
+        return ""
+
+
+def ours(inst: dict[str, Any]) -> bool:
+    """The recorded pid is alive and is still the uvicorn we started."""
+    cmd = pid_cmdline(inst["pid"])
+    return "wikigraph.app:app" in cmd and f"--port {inst['port']}" in cmd
+
+
+def listening_pids(port: int) -> set[int]:
+    out = subprocess.run(["ss", "-Hltnp", f"sport = :{port}"], capture_output=True, text=True).stdout
+    return {int(pid) for pid in re.findall(r"pid=(\d+)", out)}
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def git_head() -> str:
+    return subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
+
+
+def frontend_drift() -> list[str]:
+    """Uncommitted frontend source changes that the committed bundle won't show."""
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "status", "--porcelain", "--", "frontend/src", "frontend/index.html", "src/wikigraph/static"],
+        capture_output=True, text=True,
+    ).stdout
+    return [line for line in out.splitlines() if line.strip()]
+
+
+# ------------------------------------------------------------------- launch
+def cmd_launch(args: argparse.Namespace) -> None:
+    directory = instance_dir(args.name)
+    if (directory / "instance.json").is_file():
+        inst = json.loads((directory / "instance.json").read_text())
+        if ours(inst):
+            die(f"instance {args.name!r} already running at {inst['url']} (pid {inst['pid']}); "
+                f"use it, or `wgv stop --name {args.name}`")
+        shutil.rmtree(directory)  # stale state from a crashed run
+    if not PY.is_file():
+        die("missing .venv; run `uv sync --all-groups` in the repo root")
+    if args.build:
+        subprocess.run(["npm", "--prefix", str(REPO / "frontend"), "run", "build"], check=True)
+    if not STATIC_INDEX.is_file():
+        die("frontend bundle missing; rerun with --build (needs `npm --prefix frontend ci` once)")
+
+    port = args.port or free_port()
+    if listening_pids(port):
+        die(f"port {port} already has a listener; pick another --port")
+    directory.mkdir(parents=True)
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log_path = LOGS / f"{args.name}-{stamp()}.log"
+    env = {k: v for k, v in os.environ.items() if not STRIP_ENV.match(k)}
+    for pair in args.env:
+        key, _, value = pair.partition("=")
+        env[key] = value
+    log = open(log_path, "w")
+    proc = subprocess.Popen(
+        [str(PY), "-m", "uvicorn", "wikigraph.app:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+    )
+    url = f"http://127.0.0.1:{port}"
+    inst = {
+        "name": args.name, "pid": proc.pid, "pgid": proc.pid, "port": port, "url": url,
+        "log": str(log_path), "head": git_head(), "started": stamp(),
+        "user_agent_configured": bool(env.get("WIKIGRAPH_USER_AGENT")),
+        "frontend_drift_at_launch": frontend_drift(),
+    }
+    (directory / "instance.json").write_text(json.dumps(inst, indent=2))
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            die(f"server exited with {proc.returncode}; see {log_path}")
+        status, _ = http(f"{url}/readyz", timeout=2)
+        if status == 200:
+            ok, problems = usable(url)
+            if ok:
+                print(json.dumps(inst, indent=2))
+                print(f"READY {url}")
+                if inst["frontend_drift_at_launch"]:
+                    print("WARNING: frontend sources differ from HEAD; the served bundle may be stale. "
+                          "Relaunch with --build to verify frontend changes.")
+                return
+            die("server answers but is not usable: " + "; ".join(problems))
+        time.sleep(0.25)
+    die(f"server not ready within 30s; see {log_path}")
+
+
+def usable(url: str) -> tuple[bool, list[str]]:
+    """Ready means the page and its bundle load, not just that /readyz answers."""
+    problems: list[str] = []
+    status, html = http(f"{url}/")
+    has_form = 'id="launch-form"' in html
+    if status != 200 or not has_form:
+        problems.append(f"GET / -> {status}, launch form present={has_form}")
+        return False, problems
+    for asset in re.findall(r'(?:src|href)="(/assets/[^"]+)"', html):
+        asset_status, _ = http(f"{url}{asset}")
+        if asset_status != 200:
+            problems.append(f"{asset} -> {asset_status}")
+    return not problems, problems
+
+
+# ------------------------------------------------------------------- doctor
+def cmd_doctor(args: argparse.Namespace) -> None:
+    inst = load_instance(args.name)
+    checks: list[tuple[str, bool, str]] = []
+    alive = ours(inst)
+    checks.append(("process is our uvicorn", alive, f"pid {inst['pid']}"))
+    owners = listening_pids(inst["port"])
+    checks.append(("port owned by our process", inst["pid"] in owners, f"port {inst['port']} listeners {sorted(owners)}"))
+    status, body = http(f"{inst['url']}/healthz")
+    checks.append(("/healthz", status == 200, f"{status} {body[:80]}"))
+    status, body = http(f"{inst['url']}/readyz")
+    checks.append(("/readyz", status == 200, f"{status} {body[:80]}"))
+    ok, problems = usable(inst["url"])
+    checks.append(("page + bundle load", ok, "; ".join(problems) or "launch form and assets 200"))
+    head = git_head()
+    checks.append(("build matches HEAD", head == inst["head"], f"launched {inst['head'][:9]}, HEAD {head[:9]}"))
+    drift = frontend_drift()
+    checks.append(("committed bundle current", not drift, "; ".join(drift) or "no uncommitted frontend changes"))
+    status, _ = http("https://es.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json", timeout=8)
+    checks.append(("Wikipedia reachable", status == 200, f"HTTP {status}"))
+    checks.append(("User-Agent configured", inst["user_agent_configured"],
+                   "WIKIGRAPH_USER_AGENT set" if inst["user_agent_configured"]
+                   else "default UA: Wikimedia caps it at ~10 req/min; keep runs at depth 1"))
+    failed = False
+    for label, passed, detail in checks:
+        soft = label in {"committed bundle current", "User-Agent configured"}
+        mark = "ok  " if passed else ("warn" if soft else "FAIL")
+        failed |= not passed and not soft
+        print(f"[{mark}] {label}: {detail}")
+    print(f"log: {inst['log']}")
+    sys.exit(1 if failed else 0)
+
+
+# --------------------------------------------------------------------- stop
+def cmd_stop(args: argparse.Namespace) -> None:
+    directory = instance_dir(args.name)
+    if not (directory / "instance.json").is_file():
+        print(f"no instance {args.name!r}; nothing to stop")
+        return
+    inst = json.loads((directory / "instance.json").read_text())
+    if ours(inst):
+        os.killpg(inst["pgid"], signal.SIGTERM)
+        for _ in range(40):
+            if not ours(inst):
+                break
+            time.sleep(0.25)
+        else:
+            os.killpg(inst["pgid"], signal.SIGKILL)
+        print(f"stopped {args.name} (pid {inst['pid']})")
+    else:
+        print(f"pid {inst['pid']} is not our server any more; not killing anything")
+    shutil.rmtree(directory)
+    print(f"removed {directory}; log kept at {inst['log']}; evidence kept under {EVIDENCE}")
+
+
+def cmd_list(_: argparse.Namespace) -> None:
+    for path in sorted(INSTANCES.glob("*/instance.json")):
+        inst = json.loads(path.read_text())
+        print(f"{inst['name']}\t{inst['url']}\tpid {inst['pid']}\t{'up' if ours(inst) else 'DEAD'}")
+
+
+# ------------------------------------------------------------------ journeys
+NODE_POS_JS = """
+(node) => {
+  const e = window.__wikigraph;
+  const a = e.graph.getNodeAttributes(node);
+  const p = e.sigma.graphToViewport({ x: a.x, y: a.y });
+  const r = document.getElementById('graph').getBoundingClientRect();
+  return { x: r.left + p.x, y: r.top + p.y };
+}
+"""
+EMPTY_POINT_JS = """
+() => {
+  const sigma = window.__wikigraph.sigma;
+  const r = document.getElementById('graph').getBoundingClientRect();
+  const card = document.getElementById('info-card');
+  const b = card.hidden ? null : card.getBoundingClientRect();
+  const blocked = (x, y) => b && y > b.top - 10 && y < b.bottom + 10 && x > b.left - 10 && x < b.right + 10;
+  for (let y = 20; y < r.height - 20; y += 20)
+    for (let x = 20; x < r.width - 20; x += 20) {
+      const px = r.left + x, py = r.top + y;
+      if (blocked(px, py)) continue;
+      if (!sigma.getNodeAtPosition({ x, y })) return { x: px, y: py };
+    }
+  return null;
+}
+"""
+
+
+class Journey:
+    def __init__(self, name: str, url: str, out: Path) -> None:
+        self.name, self.url, self.out = name, url, out
+        self.checks: list[dict[str, Any]] = []
+        self.console: list[str] = []
+        self.step = 0
+
+    def check(self, label: str, passed: bool, detail: Any = "") -> bool:
+        self.checks.append({"check": label, "passed": bool(passed), "detail": detail})
+        print(f"  [{'ok  ' if passed else 'FAIL'}] {label}: {detail}")
+        return bool(passed)
+
+    async def capture(self, page: Any, label: str) -> None:
+        self.step += 1
+        base = self.out / f"{self.step:02d}-{label}"
+        await page.screenshot(path=f"{base}.png", full_page=True)
+        aria = await page.locator("body").aria_snapshot()
+        Path(f"{base}.aria.txt").write_text(f"url: {page.url}\n{aria}\n")
+
+    def save_json(self, label: str, data: Any) -> None:
+        (self.out / f"{label}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
+
+    def finish(self) -> bool:
+        passed = all(c["passed"] for c in self.checks) and bool(self.checks)
+        (self.out / "console.txt").write_text("\n".join(self.console) + "\n")
+        (self.out / "journey.json").write_text(json.dumps(
+            {"journey": self.name, "url": self.url, "passed": passed, "checks": self.checks,
+             "head": git_head(), "finished": stamp()}, indent=2, ensure_ascii=False))
+        print(f"{'PASS' if passed else 'FAIL'} {self.name} -> {self.out}")
+        return passed
+
+
+def api_run(url: str, seed: str, language: str, depth: int, cap: int, timeout: float) -> str:
+    """Precondition helper: a completed run created through the public API."""
+    status, body = http(f"{url}/api/runs", method="POST",
+                        body={"seed": seed, "language": language, "depth": depth, "nodeCap": cap})
+    if status != 201:
+        die(f"POST /api/runs -> {status} {body}")
+    run_id = json.loads(body)["runId"]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _, state = http(f"{url}/api/runs/{run_id}")
+        current = json.loads(state)
+        if current["status"] == "completed":
+            return run_id
+        if current["status"] in {"failed", "expired", "recoverable", "overload_waiting"}:
+            die(f"precondition run {run_id} ended {current['status']}: {current.get('error')}")
+        time.sleep(1)
+    die(f"precondition run {run_id} not completed within {timeout}s")
+    return ""
+
+
+async def wait_graph(page: Any, timeout_ms: int) -> None:
+    await page.wait_for_function(
+        "() => window.__wikigraph && document.getElementById('stage').classList.contains('graph-complete')",
+        timeout=timeout_ms)
+
+
+async def j_launch(page: Any, j: Journey, args: argparse.Namespace) -> None:
+    await page.goto(j.url + "/")
+    await page.get_by_role("form", name="Launch a new crawl run").wait_for()
+    await j.capture(page, "landing")
+    await page.get_by_label("Article or Wikipedia URL").fill(args.seed)
+    await page.locator(f'#launch-depth [data-depth="{args.depth}"]').click()
+    await page.locator(f'#launch-edition [data-language="{args.language}"]').click()
+    j.check("depth chip pressed", await page.locator(f'#launch-depth [data-depth="{args.depth}"]').get_attribute("aria-pressed") == "true")
+    j.check("edition chip pressed", await page.locator(f'#launch-edition [data-language="{args.language}"]').get_attribute("aria-pressed") == "true")
+    async with page.expect_response(lambda r: r.url.endswith("/api/runs") and r.request.method == "POST") as created:
+        await page.get_by_role("button", name="Build Graph").click()
+    response = await created.value
+    body = await response.json()
+    j.check("POST /api/runs -> 201", response.status == 201, body)
+    run_id = body.get("runId", "")
+    await page.wait_for_function(f"() => new URL(location.href).searchParams.get('run') === {json.dumps(run_id)}")
+    j.check("URL carries ?run=", True, page.url)
+    await j.capture(page, "running")
+    await wait_graph(page, args.timeout * 1000)
+    await page.wait_for_function("() => document.getElementById('run-badge').textContent === 'Ready'")
+    await j.capture(page, "completed")
+    _, state_body = http(f"{j.url}/api/runs/{run_id}")
+    _, graph_body = http(f"{j.url}/api/runs/{run_id}/graph")
+    state, graph = json.loads(state_body), json.loads(graph_body)
+    j.save_json("run-state", state)
+    j.save_json("graph-summary", {k: graph.get(k) for k in ("runId", "seed", "language", "depth", "truncated", "crawled", "discovered", "communityCount", "modularity")}
+                | {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])})
+    j.check("API status completed", state["status"] == "completed", state["status"])
+    j.check("API run matches launch", (state["language"], state["depth"]) == (args.language, args.depth), (state["language"], state["depth"]))
+    shown = (await page.locator("#run-crawled").inner_text(), await page.locator("#run-discovered").inner_text())
+    j.check("UI counters match API", shown == (str(state["crawled"]), str(state["discovered"])), {"ui": shown, "api": (state["crawled"], state["discovered"])})
+    canvas_nodes = await page.evaluate("() => window.__wikigraph.graph.order")
+    j.check("canvas node count == graph nodes", canvas_nodes == len(graph["nodes"]), {"canvas": canvas_nodes, "api": len(graph["nodes"])})
+    j.check("discovered == node count", graph["discovered"] == len(graph["nodes"]), graph["discovered"])
+    titles = {n["title"] for n in graph["nodes"]}
+    dangling = [e for e in graph["edges"] if e["source"] not in titles or e["target"] not in titles][:5]
+    j.check("no dangling edges", not dangling, dangling)
+    seed_nodes = [n["title"] for n in graph["nodes"] if n["isSeed"]]
+    j.check("one seed node", len(seed_nodes) == 1, seed_nodes)
+    j.check("run title shows seed", await page.locator("#run-title").inner_text() == graph["seed"], graph["seed"])
+    (j.out / "run-id.txt").write_text(run_id + "\n")
+
+
+async def j_reopen(page: Any, j: Journey, args: argparse.Namespace) -> None:
+    run_id = args.run or api_run(j.url, args.seed, args.language, args.depth, args.cap, args.timeout)
+    j.check("run id", bool(run_id), run_id)
+    await page.goto(f"{j.url}/?run={run_id}&color=level")
+    await wait_graph(page, 15_000)
+    await j.capture(page, "reopened")
+    _, graph_body = http(f"{j.url}/api/runs/{run_id}/graph")
+    graph = json.loads(graph_body)
+    j.check("canvas node count == graph nodes", await page.evaluate("() => window.__wikigraph.graph.order") == len(graph["nodes"]), len(graph["nodes"]))
+    j.check("lens restored from ?color=level", await page.evaluate("() => window.__wikigraph.getLens()") == "level")
+    j.check("Level lens button pressed", await page.locator("#lens-level").get_attribute("aria-pressed") == "true")
+    j.check("badge Ready", await page.locator("#run-badge").inner_text() == "Ready")
+    await page.goto(f"{j.url}/?run=00000000-0000-4000-8000-000000000000")
+    await page.wait_for_function("() => document.getElementById('notice').textContent.length > 0")
+    notice = await page.locator("#notice").inner_text()
+    await j.capture(page, "unknown-run")
+    j.check("unknown run shows a notice", bool(notice), notice)
+
+
+async def j_select(page: Any, j: Journey, args: argparse.Namespace) -> None:
+    run_id = args.run or api_run(j.url, args.seed, args.language, args.depth, args.cap, args.timeout)
+    await page.goto(f"{j.url}/?run={run_id}")
+    await wait_graph(page, 15_000)
+    await page.wait_for_function("() => window.__wikigraph.getState() === 'static'", timeout=20_000)
+    seed = await page.evaluate("() => window.__wikigraph.graph.findNode((n, a) => a.isSeed)")
+    pos = await page.evaluate(NODE_POS_JS, seed)
+    await page.mouse.move(pos["x"], pos["y"])
+    await page.wait_for_function(f"() => window.__wikigraph.getSpotlight() === {json.dumps(seed)}")
+    j.check("hover spotlights seed", True, seed)
+    await j.capture(page, "hover")
+    await page.mouse.click(pos["x"], pos["y"])
+    await page.wait_for_function("() => !document.getElementById('info-card').hidden")
+    await j.capture(page, "pinned")
+    j.check("pinned == seed", await page.evaluate("() => window.__wikigraph.getSelected()") == seed)
+    j.check("card title", await page.locator("#card-title").inner_text() == seed, seed)
+    degree = await page.evaluate(f"() => window.__wikigraph.graph.degree({json.dumps(seed)})")
+    j.check("card degree", await page.locator("#card-degree").inner_text() == f"{degree} links", degree)
+    href = await page.get_by_role("link", name="Open on Wikipedia").get_attribute("href")
+    j.check("card links to edition", href.startswith(f"https://{args.language}.wikipedia.org/wiki/"), href)
+    # Human pacing: Sigma folds two clicks within ~300 ms (anywhere) into a
+    # double-click, which zooms the camera and emits no clickStage.
+    await page.wait_for_timeout(700)
+    empty = await page.evaluate(EMPTY_POINT_JS)
+    j.check("found empty backdrop point", empty is not None, empty)
+    if empty:
+        await page.mouse.click(empty["x"], empty["y"])
+        await page.wait_for_function("() => document.getElementById('info-card').hidden")
+        j.check("backdrop click clears selection", await page.evaluate("() => window.__wikigraph.getSelected()") is None)
+        await j.capture(page, "cleared")
+
+
+async def j_lens(page: Any, j: Journey, args: argparse.Namespace) -> None:
+    run_id = args.run or api_run(j.url, args.seed, args.language, args.depth, args.cap, args.timeout)
+    await page.goto(f"{j.url}/?run={run_id}")
+    await wait_graph(page, 15_000)
+    j.check("default lens community", await page.evaluate("() => window.__wikigraph.getLens()") == "community")
+    j.check("legend titled for community", "ommunit" in await page.locator("#legend-title").inner_text(), await page.locator("#legend-title").inner_text())
+    await j.capture(page, "community")
+    await page.get_by_role("button", name="Level").click()
+    await page.wait_for_function("() => window.__wikigraph.getLens() === 'level'")
+    j.check("URL ?color=level", "color=level" in page.url, page.url)
+    legend = await page.locator("#legend-entries li").all_inner_texts()
+    levels = await page.evaluate("() => [...new Set(window.__wikigraph.graph.mapNodes((n, a) => a.level))].length")
+    j.check("legend has one entry per level", len(legend) == levels, {"legend": legend, "levels": levels})
+    await j.capture(page, "level")
+    await page.reload()
+    await wait_graph(page, 15_000)
+    j.check("lens survives reload", await page.evaluate("() => window.__wikigraph.getLens()") == "level")
+
+
+async def j_expand(page: Any, j: Journey, args: argparse.Namespace) -> None:
+    run_id = args.run or api_run(j.url, args.seed, args.language, args.depth, args.cap, args.timeout)
+    await page.goto(f"{j.url}/?run={run_id}")
+    await wait_graph(page, 15_000)
+    await page.get_by_role("button", name="Expand graph").click()
+    await page.wait_for_function("() => document.getElementById('stage').classList.contains('graph-expanded')")
+    j.check("region relabelled", await page.get_by_role("region", name="Expanded interactive graph").count() == 1)
+    j.check("focus on Close", await page.evaluate("() => document.activeElement.id") == "graph-collapse")
+    await j.capture(page, "expanded")
+    await page.keyboard.press("Escape")
+    await page.wait_for_function("() => !document.getElementById('stage').classList.contains('graph-expanded')")
+    j.check("Escape collapses, focus back on Expand", await page.evaluate("() => document.activeElement.id") == "graph-expand")
+    await page.get_by_role("button", name="Expand graph").click()
+    await page.get_by_role("button", name="Close expanded graph").click()
+    j.check("Close button collapses", not await page.evaluate("() => document.getElementById('stage').classList.contains('graph-expanded')"))
+    await j.capture(page, "collapsed")
+
+
+async def j_launch_errors(page: Any, j: Journey, args: argparse.Namespace) -> None:
+    await page.goto(j.url + "/")
+    seed = page.get_by_label("Article or Wikipedia URL")
+    # The submit label is "Build Graph" on first load but becomes "Launch crawl"
+    # after any launch attempt; the id is the stable handle.
+    submit = page.locator("#launch-submit")
+    cases = [
+        ("missing-article", "Zzqxv nonexistent article 8841", "es"),
+        ("edition-mismatch", "https://en.wikipedia.org/wiki/Apache_Spark", "es"),
+        ("non-article", "Wikipedia:Portada", "es"),
+    ]
+    for label, value, language in cases:
+        await seed.fill(value)
+        await page.locator(f'#launch-edition [data-language="{language}"]').click()
+        async with page.expect_response(lambda r: r.url.endswith("/api/runs")) as created:
+            await submit.click()
+        response = await created.value
+        await page.get_by_role("alert").wait_for()
+        alert = await page.get_by_role("alert").inner_text()
+        j.check(f"{label}: rejected 4xx", 400 <= response.status < 500, {"status": response.status, "body": await response.json()})
+        j.check(f"{label}: inline alert", bool(alert), alert)
+        j.check(f"{label}: form released", await seed.is_enabled())
+        j.check(f"{label}: stays on landing", "run=" not in page.url, page.url)
+        await j.capture(page, label)
+
+
+JOURNEYS = {
+    "launch": j_launch, "reopen": j_reopen, "select": j_select,
+    "lens": j_lens, "expand": j_expand, "launch-errors": j_launch_errors,
+}
+
+
+async def run_journey(args: argparse.Namespace) -> bool:
+    from playwright.async_api import async_playwright
+
+    inst = load_instance(args.name)
+    if not ours(inst):
+        die(f"instance {args.name!r} is not running; run `wgv doctor --name {args.name}`")
+    out = Path(args.out) if args.out else EVIDENCE / f"{stamp()}-{args.journey}"
+    out.mkdir(parents=True, exist_ok=True)
+    j = Journey(args.journey, inst["url"], out)
+    print(f"journey {args.journey} against {inst['url']} -> {out}")
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch(headless=not args.headed)
+        context = await browser.new_context(
+            viewport={"width": 1280, "height": 860},
+            record_video_dir=str(out / "video") if args.video else None,
+        )
+        page = await context.new_page()
+        page.on("console", lambda m: j.console.append(f"{m.type}: {m.text}"))
+        page.on("pageerror", lambda e: j.console.append(f"pageerror: {e}"))
+        try:
+            await JOURNEYS[args.journey](page, j, args)
+        except Exception as exc:  # a timeout is a failed journey, with evidence
+            j.check("journey completed without exception", False, f"{type(exc).__name__}: {exc}")
+            try:
+                await j.capture(page, "failure")
+            except Exception:
+                pass
+        await context.close()
+        await browser.close()
+    page_errors = [line for line in j.console if line.startswith("pageerror")]
+    j.check("no uncaught page errors", not page_errors, page_errors)
+    return j.finish()
+
+
+def cmd_journey(args: argparse.Namespace) -> None:
+    sys.exit(0 if asyncio.run(run_journey(args)) else 1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="wgv", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("launch", help="start an isolated local instance")
+    p.add_argument("--name", default="default")
+    p.add_argument("--port", type=int, default=0, help="default: a free loopback port")
+    p.add_argument("--build", action="store_true", help="rebuild the frontend bundle first (rewrites tracked src/wikigraph/static)")
+    p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra server env, repeatable")
+    p.set_defaults(func=cmd_launch)
+
+    p = sub.add_parser("doctor", help="read-only health check of an instance")
+    p.add_argument("--name", default="default")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("stop", help="stop the instance this harness started; keeps logs and evidence")
+    p.add_argument("--name", default="default")
+    p.set_defaults(func=cmd_stop)
+
+    p = sub.add_parser("list", help="list harness instances")
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("journey", help="drive a mapped feature in Chromium and capture evidence")
+    p.add_argument("journey", choices=sorted(JOURNEYS))
+    p.add_argument("--name", default="default")
+    p.add_argument("--run", help="reuse a completed run id instead of creating one via the API")
+    p.add_argument("--seed", default=DEFAULT_SEED)
+    p.add_argument("--language", default="es", choices=["es", "en"])
+    p.add_argument("--depth", type=int, default=1, choices=[1, 2, 3])
+    p.add_argument("--cap", type=int, default=500, help="node cap for API-created precondition runs")
+    p.add_argument("--timeout", type=int, default=180, help="seconds to wait for a crawl to complete")
+    p.add_argument("--out", help="evidence dir (default odd/verify-wikigraph/evidence/<stamp>-<journey>)")
+    p.add_argument("--video", action="store_true", help="also record a .webm of the session")
+    p.add_argument("--headed", action="store_true")
+    p.set_defaults(func=cmd_journey)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
