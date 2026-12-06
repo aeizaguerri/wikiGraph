@@ -164,23 +164,32 @@ function renderRunState(data) {
   statusBox.textContent = data.status === "completed" ? "" : "live run";
 }
 
-async function refreshRun(runId) {
+// A snapshot answered after its watch stopped is stale: rendering it would
+// overwrite the terminal state the watch already showed.
+async function refreshRun(runId, isCurrent = () => true) {
   const response = await fetch(`/api/runs/${runId}`);
   if (!response.ok) {
     const message = await errorMessage(response);
-    if (response.status === 410) {
+    if (response.status === 410 && isCurrent()) {
       renderRunState({ runId, status: "expired", crawled: 0, discovered: 0, currentDepth: 0, recent: [] });
     }
     throw new Error(message);
   }
   const state = await response.json();
+  if (!isCurrent()) return state;
   renderRunState(state);
   if (state.status === "completed") {
     const graph = await fetch(`/api/runs/${runId}/graph`);
-    if (graph.ok) mountExperience(await graph.json());
+    if (graph.ok) {
+      const payload = await graph.json();
+      if (isCurrent()) mountExperience(payload);
+    }
   } else if (state.status === "running" || state.status === "overload_waiting" || state.status === "recoverable") {
     const preview = await fetch(`/api/runs/${runId}/preview`);
-    if (preview.ok) mountExperience(await preview.json());
+    if (preview.ok) {
+      const payload = await preview.json();
+      if (isCurrent()) mountExperience(payload);
+    }
   }
   return state;
 }
@@ -280,10 +289,12 @@ function watchRun(runId) {
   let stopped = false;
   const source = new EventSource(`/api/runs/${runId}/events`);
   activeSource = source;
+  const isCurrent = () => !stopped;
   const poll = window.setInterval(async () => {
     if (stopped) return;
     try {
-      const state = await refreshRun(runId);
+      const state = await refreshRun(runId, isCurrent);
+      if (stopped) return;
       if (state.status === "completed") {
         launcher.complete();
         stop();
@@ -304,7 +315,7 @@ function watchRun(runId) {
     const progress = JSON.parse(event.data);
     launcher.updateProgress(progress);
     renderRunState({ runId, status: "running", ...progress, currentDepth: progress.depth });
-    fetch(`/api/runs/${runId}/preview`).then((response) => response.ok ? response.json() : null).then((preview) => preview && mountExperience(preview));
+    fetch(`/api/runs/${runId}/preview`).then((response) => response.ok ? response.json() : null).then((preview) => preview && isCurrent() && mountExperience(preview));
   });
   for (const eventName of ["overload_waiting", "recoverable", "expired"]) {
     source.addEventListener(eventName, (event) => {
@@ -334,7 +345,7 @@ function watchRun(runId) {
     renderRunState(state ?? { runId, status: "completed", crawled: 0, discovered: 0, currentDepth: 0, recent: [] });
     syncUrl({ run: runId });
   });
-  source.onerror = () => { refreshRun(runId).catch(() => {}); };
+  source.onerror = () => { refreshRun(runId, isCurrent).catch(() => {}); };
 }
 
 const launcher = createLauncher(launchForm, async (values) => {
