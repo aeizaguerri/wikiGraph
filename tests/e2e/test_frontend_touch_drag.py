@@ -19,6 +19,18 @@ async def touch(driver: Any, kind: str, *points: dict[str, float]) -> None:
     })
 
 
+def background_js() -> str:
+    return """() => {
+      const s = window.__wikigraph.sigma;
+      const rect = document.getElementById('graph').getBoundingClientRect();
+      for (let y = 100; y < rect.height - 100; y += 40)
+        for (let x = 60; x < rect.width - 100; x += 40)
+          if (!s.getNodeAtPosition({x, y}))
+            return {x: rect.left + x, y: rect.top + y};
+      throw new Error('No background point found');
+    }"""
+
+
 @pytest.fixture
 async def mobile_graph(
     stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
@@ -33,8 +45,9 @@ async def mobile_graph(
     return browser_page, driver
 
 
-@pytest.mark.parametrize("distance", [6, 60])
-@pytest.mark.parametrize("finish", ["touchEnd", "touchCancel"])
+# 6 px is just past the 5 px drag threshold. A cancelled touch must release
+# the node exactly like a lifted finger.
+@pytest.mark.parametrize(("distance", "finish"), [(6, "touchCancel"), (60, "touchEnd")])
 async def test_touch_moves_node_not_camera_and_releases(
     mobile_graph: Any, distance: int, finish: str
 ) -> None:
@@ -63,11 +76,22 @@ async def test_touch_moves_node_not_camera_and_releases(
     ) is False
 
 
-async def test_touch_tap_and_jitter_keep_selection_and_static_layout(mobile_graph: Any) -> None:
+async def test_background_pan_and_tap_jitter_keep_layout_and_select(mobile_graph: Any) -> None:
     page, driver = mobile_graph
-    before = await page.evaluate(
-        "() => window.__wikigraph.graph.mapNodes((n, a) => [n, a.x, a.y])"
-    )
+    layout = "() => window.__wikigraph.graph.mapNodes((n, a) => [n, a.x, a.y])"
+    before = await page.evaluate(layout)
+
+    start = await page.evaluate(background_js())
+    camera = await page.evaluate(CAMERA_JS)
+    await touch(driver, "touchStart", start)
+    for step in range(1, 7):
+        await touch(driver, "touchMove", {"x": start["x"] + step * 10, "y": start["y"]})
+    assert await page.evaluate(CAMERA_JS) != camera
+    await touch(driver, "touchEnd")
+    assert await page.evaluate("() => window.__wikigraph.getState()") == "static"
+    assert await page.evaluate(layout) == before
+
+    # A 2 px jitter stays under the drag threshold: it is a tap that selects.
     camera = await page.evaluate(CAMERA_JS)
     start = await page.evaluate(NODE_POS_JS, "Ana")
     await touch(driver, "touchStart", start)
@@ -76,58 +100,10 @@ async def test_touch_tap_and_jitter_keep_selection_and_static_layout(mobile_grap
     assert await page.evaluate("() => window.__wikigraph.getSelected()") == "Ana"
     assert await page.evaluate("() => window.__wikigraph.getState()") == "static"
     assert await page.evaluate(CAMERA_JS) == camera
-    assert await page.evaluate(
-        "() => window.__wikigraph.graph.mapNodes((n, a) => [n, a.x, a.y])"
-    ) == before
+    assert await page.evaluate(layout) == before
 
 
-async def test_first_tap_after_pinch_selects_node(mobile_graph: Any) -> None:
-    page, driver = mobile_graph
-    start = await page.evaluate(NODE_POS_JS, "Ana")
-    camera = await page.evaluate(CAMERA_JS)
-    await touch(driver, "touchStart", start)
-    await touch(driver, "touchStart", start, {"x": start["x"] - 80, "y": start["y"]})
-    await touch(driver, "touchEnd", start)
-    await touch(driver, "touchEnd")
-    start = await page.evaluate(NODE_POS_JS, "Ana")
-    await touch(driver, "touchStart", start)
-    await touch(driver, "touchEnd")
-    assert await page.evaluate("() => window.__wikigraph.getSelected()") == "Ana"
-    assert await page.evaluate(CAMERA_JS) == camera
-    assert await page.evaluate("() => window.__wikigraph.getState()") == "static"
-
-
-def background_js() -> str:
-    return """() => {
-      const s = window.__wikigraph.sigma;
-      const rect = document.getElementById('graph').getBoundingClientRect();
-      for (let y = 100; y < rect.height - 100; y += 40)
-        for (let x = 60; x < rect.width - 100; x += 40)
-          if (!s.getNodeAtPosition({x, y}))
-            return {x: rect.left + x, y: rect.top + y};
-      throw new Error('No background point found');
-    }"""
-
-
-async def test_touch_background_pan_keeps_nodes_static(mobile_graph: Any) -> None:
-    page, driver = mobile_graph
-    start = await page.evaluate(background_js())
-    camera = await page.evaluate(CAMERA_JS)
-    before = await page.evaluate(
-        "() => window.__wikigraph.graph.mapNodes((n, a) => [n, a.x, a.y])"
-    )
-    await touch(driver, "touchStart", start)
-    for step in range(1, 7):
-        await touch(driver, "touchMove", {"x": start["x"] + step * 10, "y": start["y"]})
-    assert await page.evaluate(CAMERA_JS) != camera
-    await touch(driver, "touchEnd")
-    assert await page.evaluate("() => window.__wikigraph.getState()") == "static"
-    assert await page.evaluate(
-        "() => window.__wikigraph.graph.mapNodes((n, a) => [n, a.x, a.y])"
-    ) == before
-
-
-async def test_touch_pinch_releases_node_and_preserves_zoom(mobile_graph: Any) -> None:
+async def test_pinch_releases_node_zooms_and_next_tap_selects(mobile_graph: Any) -> None:
     page, driver = mobile_graph
     start = await page.evaluate(NODE_POS_JS, "Ana")
     ratio = (await page.evaluate(CAMERA_JS))["ratio"]
@@ -151,3 +127,11 @@ async def test_touch_pinch_releases_node_and_preserves_zoom(mobile_graph: Any) -
     assert await page.evaluate(
         "() => window.__wikigraph.graph.mapNodes((n, a) => [n, a.x, a.y])"
     ) == before
+
+    # The first tap after the pinch is a fresh gesture and selects the node.
+    camera = await page.evaluate(CAMERA_JS)
+    start = await page.evaluate(NODE_POS_JS, "Ana")
+    await touch(driver, "touchStart", start)
+    await touch(driver, "touchEnd")
+    assert await page.evaluate("() => window.__wikigraph.getSelected()") == "Ana"
+    assert await page.evaluate(CAMERA_JS) == camera

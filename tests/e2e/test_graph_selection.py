@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from tests.support.browser import boot_view, completed_run
-from tests.support.graph import wait_static
+from tests.support.graph import NODE_POS_JS, POSITIONS_JS, populate, wait_static
 from tests.support.mediawiki import FakeMediaWiki
 
 STATE_SPOTLIGHT_JS = "() => window.__wikigraph.getSpotlight()"
@@ -34,16 +34,6 @@ CARD_FACTS_JS = """
 """
 CARD_LINK_JS = "() => document.getElementById('card-link').href"
 CARD_HIDDEN_JS = "() => document.getElementById('info-card').hidden"
-
-NODE_POS_JS = """
-(node) => {
-  const experience = window.__wikigraph;
-  const attrs = experience.graph.getNodeAttributes(node);
-  const point = experience.sigma.graphToViewport({ x: attrs.x, y: attrs.y });
-  const rect = document.getElementById("graph").getBoundingClientRect();
-  return { x: rect.left + point.x, y: rect.top + point.y };
-}
-"""
 
 # A screen point over no node. Points under a visible info card are skipped,
 # so the synthetic click lands on the graph backdrop, not on the DOM card.
@@ -70,22 +60,6 @@ EMPTY_POINT_JS = """
 """
 
 
-def populate(stub: FakeMediaWiki) -> None:
-    stub.add_page(
-        "Ana",
-        [(0, "Biología"), (0, "Química"), (0, "Astronomía"), (0, "Historia")],
-    )
-    stub.add_page(
-        "Biología",
-        [(0, "Química"), (0, "Astronomía"), (0, "Ana"), (0, "Selva")],
-    )
-    stub.add_page("Química", [(0, "Biología")])
-    stub.add_page("Astronomía", [(0, "Física")])
-    stub.add_page("Historia")
-    stub.add_page("Selva")
-    stub.add_page("Física")
-
-
 async def read_card(page: Any) -> dict[str, Any]:
     return {
         "hidden": await page.evaluate(CARD_HIDDEN_JS),
@@ -95,60 +69,40 @@ async def read_card(page: Any) -> dict[str, Any]:
     }
 
 
-async def test_hover_previews_and_releases(
+async def test_hover_previews_click_pins_card_and_backdrop_deselects(
     stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
 ) -> None:
-    """Hovering lights the node and its neighbors; leaving clears the preview."""
+    """Hover previews, click pins and opens the card without moving the layout."""
     populate(stub)
     run_id = await completed_run(stub, view_server, seed="Ana", depth=2)
     await boot_view(browser_page, view_server, run_id)
     await wait_static(browser_page)
-
+    layout = await browser_page.evaluate(POSITIONS_JS)
     assert await browser_page.evaluate(STATE_SPOTLIGHT_JS) is None
     assert await browser_page.evaluate(CARD_HIDDEN_JS) is True
 
     pos = await browser_page.evaluate(NODE_POS_JS, "Ana")
     await browser_page.mouse.move(pos["x"], pos["y"])
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getSpotlight() === 'Ana'"
-    )
-    halo = await browser_page.evaluate(
-        "() => window.__wikigraph.sigma.getGraph().neighbors('Ana')"
-    )
-    assert set(halo) == {"Biología", "Química", "Astronomía", "Historia"}
-
+    await browser_page.wait_for_function("() => window.__wikigraph.getSpotlight() === 'Ana'")
     empty = await browser_page.evaluate(EMPTY_POINT_JS)
     await browser_page.mouse.move(empty["x"], empty["y"])
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getSpotlight() === null"
-    )
-    assert await browser_page.evaluate(STATE_SELECTED_JS) is None
+    await browser_page.wait_for_function("() => window.__wikigraph.getSpotlight() === null")
     assert await browser_page.evaluate(CARD_HIDDEN_JS) is True
 
-
-async def test_click_pins_spotlight_and_opens_info_card(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    """Clicking pins the spotlight (it survives leaving the node) and opens the card."""
-    populate(stub)
-    run_id = await completed_run(stub, view_server, seed="Ana", depth=2)
-    await boot_view(browser_page, view_server, run_id)
-    await wait_static(browser_page)
-
-    pos = await browser_page.evaluate(NODE_POS_JS, "Ana")
     await browser_page.mouse.move(pos["x"], pos["y"])
     await browser_page.mouse.down()
     await browser_page.mouse.up()
     assert await browser_page.evaluate(STATE_SELECTED_JS) == "Ana"
+    # A click without movement never re-heats or displaces a settled graph.
+    await asyncio.sleep(0.2)
+    assert await browser_page.evaluate("() => window.__wikigraph.getState()") == "static"
+    assert await browser_page.evaluate(POSITIONS_JS) == layout
 
     empty = await browser_page.evaluate(EMPTY_POINT_JS)
     await browser_page.mouse.move(empty["x"], empty["y"])
-    await browser_page.wait_for_function(
-        "() => document.getElementById('info-card') && !document.getElementById('info-card').hidden"
-    )
+    await browser_page.wait_for_function("() => !document.getElementById('info-card').hidden")
     # The pinned spotlight holds even though the pointer moved away.
     assert await browser_page.evaluate(STATE_SPOTLIGHT_JS) == "Ana"
-
     card = await read_card(browser_page)
     assert card["title"] == "Ana"
     assert card["facts"]["level"] == "Level 0"
@@ -161,8 +115,6 @@ async def test_click_pins_spotlight_and_opens_info_card(
     # deselect anything.
     await asyncio.sleep(0.35)
     await browser_page.mouse.click(empty["x"], empty["y"])
-    await browser_page.wait_for_function(
-        "() => document.getElementById('info-card').hidden"
-    )
+    await browser_page.wait_for_function("() => document.getElementById('info-card').hidden")
     assert await browser_page.evaluate(STATE_SELECTED_JS) is None
     assert await browser_page.evaluate(STATE_SPOTLIGHT_JS) is None

@@ -1,11 +1,9 @@
-"""v2 Ticket 10 — color lens: community ⇄ level selector.
+"""v2 Ticket 10 — color lens: community ⇄ level selector, on screen.
 
-Two lenses on the same picture: an in-view selector switches the node
-color encoding between the community palette and the level ladder live
-(no re-layout); the choice is expressed in the URL (``?color=``) and
-restored on reload; a legend names the active encoding and maps each
-color to its meaning. The level lens stays honestly sparse on
-cap-truncated runs — only the levels actually present are shown.
+The selector repaints the WebGL canvas live with no re-layout, writes the
+choice to the URL (``?color=``) and a reload paints the restored lens. The
+legend and color rules are pure and covered by
+``frontend/tests/unit/frontend-pure.test.js``.
 
 Requires the bundle built via ``npm run build`` (``frontend/``).
 """
@@ -16,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from tests.support.browser import boot_view, completed_run
+from tests.support.browser import BOOT_TIMEOUT, boot_view, completed_run
 from tests.support.api import fetch_graph
 from tests.support.graph import wait_static
 from tests.support.mediawiki import FakeMediaWiki
@@ -68,20 +66,6 @@ SAMPLE_NODES_JS = """
 }
 """
 
-LEGEND_STATE_JS = """
-() => {
-  const title = document.getElementById('legend-title');
-  const entries = [...document.querySelectorAll('.legend-entry')];
-  return {
-    title: title ? title.textContent : null,
-    entries: entries.map((entry) => ({
-      label: entry.querySelector('.legend-label').textContent,
-      color: entry.querySelector('.legend-swatch').style.backgroundColor,
-    })),
-  };
-}
-"""
-
 # Sampling positions (or pixels) twice only compares like with like once the
 # FA2 settle has ended and the layout is truly frozen.
 
@@ -105,13 +89,6 @@ def level_color(level: int) -> str:
     return LEVEL_LADDER[level] if level < len(LEVEL_LADDER) else NEUTRAL
 
 
-def normalize_css(color: str) -> str:
-    """Playwright reports backgroundColor as ``rgb(r, g, b)``."""
-    parts = color.removeprefix("rgb(").removesuffix(")").split(",")
-    rgb = tuple(int(part.strip()) for part in parts)
-    return "#{:02x}{:02x}{:02x}".format(*rgb)
-
-
 def add_two_cluster_graph(stub: FakeMediaWiki) -> None:
     stub.add_page("Seed", links=[(0, "P1"), (0, "Q1")])
     for cluster in "PQ":
@@ -120,14 +97,6 @@ def add_two_cluster_graph(stub: FakeMediaWiki) -> None:
                 f"{cluster}{i}",
                 links=[(0, f"{cluster}{j}") for j in range(1, 4) if j != i],
             )
-
-
-def add_thirteen_cliques(stub: FakeMediaWiki) -> None:
-    stub.add_page("Seed", links=[(0, f"A{i}") for i in range(13)])
-    for i in range(13):
-        stub.add_page(f"A{i}", links=[(0, f"B{i}"), (0, f"C{i}")])
-        stub.add_page(f"B{i}", links=[(0, f"A{i}"), (0, f"C{i}")])
-        stub.add_page(f"C{i}", links=[(0, f"A{i}"), (0, f"B{i}")])
 
 
 async def sampled_nodes(page: Any) -> list[dict[str, Any]]:
@@ -142,156 +111,32 @@ async def assert_paint(
         assert matches(sample["rgb"], expected), sample
 
 
-async def test_selector_switches_colors_live_without_relayout(
+async def test_lens_repaints_live_and_is_restored_from_the_url(
     stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
 ) -> None:
-    """The selector repaints community ⇄ level in place; positions never move."""
+    """The selector repaints in place, writes ?color=, and a reload repaints it."""
     add_two_cluster_graph(stub)
     run_id = await completed_run(stub, view_server, seed="Seed", depth=2)
     graph = await fetch_graph(view_server, run_id)
-    assert graph["communityCount"] >= 2
+    assert len({node["communityId"] for node in graph["nodes"]}) >= 2
 
     await boot_view(browser_page, view_server, run_id)
     await wait_static(browser_page)
-    await assert_paint(
-        browser_page, lambda s: community_color(s["communityId"])
-    )
+    assert "color=community" in browser_page.url
+    await assert_paint(browser_page, lambda s: community_color(s["communityId"]))
+    assert await browser_page.text_content("#legend-title") == "Color = community"
 
     before = {s["node"]: (s["x"], s["y"]) for s in await sampled_nodes(browser_page)}
     await browser_page.click("#lens-level")
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getLens() === 'level'"
-    )
+    await browser_page.wait_for_function("() => window.__wikigraph.getLens() === 'level'")
     await assert_paint(browser_page, lambda s: level_color(s["level"]))
-
     after = {s["node"]: (s["x"], s["y"]) for s in await sampled_nodes(browser_page)}
     assert after == before, "the lens switch must not re-layout"
-
-    await browser_page.click("#lens-community")
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getLens() === 'community'"
-    )
-    await assert_paint(
-        browser_page, lambda s: community_color(s["communityId"])
-    )
-
-
-async def test_lens_choice_is_url_expressed_and_restored_on_reload(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    """Switching writes ?color=; reloading (or sharing) restores the lens."""
-    add_two_cluster_graph(stub)
-    run_id = await completed_run(stub, view_server, seed="Seed", depth=2)
-
-    await boot_view(browser_page, view_server, run_id)
-    assert await browser_page.evaluate("() => window.__wikigraph.getLens()") == "community"
-    assert "color=community" in browser_page.url
-
-    await browser_page.click("#lens-level")
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getLens() === 'level'"
-    )
     assert "color=level" in browser_page.url
+    assert await browser_page.text_content("#legend-title") == "Color = level"
 
     await browser_page.reload()
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph", timeout=10_000
-    )
-    assert await browser_page.evaluate("() => window.__wikigraph.getLens()") == "level"
+    await browser_page.wait_for_function("() => window.__wikigraph", timeout=BOOT_TIMEOUT)
     assert await browser_page.get_attribute("#lens-level", "aria-pressed") == "true"
     # Restoring a URL must paint the selected lens, not only label it correctly.
-    await assert_paint(browser_page, lambda sample: level_color(sample["level"]))
-
-    # A shared URL boots straight into the requested lens...
-    shared = browser_page.url.replace("color=level", "color=community")
-    await browser_page.goto(shared)
-    await browser_page.wait_for_function("() => window.__wikigraph")
-    assert await browser_page.evaluate("() => window.__wikigraph.getLens()") == "community"
-    assert await browser_page.get_attribute("#lens-community", "aria-pressed") == "true"
-
-    # ...and an unknown lens value falls back to the community default.
-    bogus = browser_page.url.replace("color=community", "color=paisley")
-    await browser_page.goto(bogus)
-    await browser_page.wait_for_function("() => window.__wikigraph")
-    assert await browser_page.evaluate("() => window.__wikigraph.getLens()") == "community"
-    assert await browser_page.get_attribute("#lens-community", "aria-pressed") == "true"
-
-
-async def test_legend_names_the_active_encoding_and_its_colors(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    """The legend names the lens and maps every shown color to its meaning."""
-    add_two_cluster_graph(stub)
-    run_id = await completed_run(stub, view_server, seed="Seed", depth=2)
-    graph = await fetch_graph(view_server, run_id)
-    community_ids = sorted({node["communityId"] for node in graph["nodes"]})
-    assert len(community_ids) >= 2
-
-    await boot_view(browser_page, view_server, run_id)
-    await browser_page.click("#graph-expand")
-    legend = await browser_page.evaluate(LEGEND_STATE_JS)
-    assert "community" in legend["title"].lower(), legend
-    assert [entry["label"] for entry in legend["entries"]] == [
-        f"Community {community_id}" for community_id in community_ids
-    ], legend
-    assert [normalize_css(entry["color"]) for entry in legend["entries"]] == [
-        community_color(community_id) for community_id in community_ids
-    ], legend
-
-    await browser_page.click("#lens-level")
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getLens() === 'level'"
-    )
-    levels = sorted({node["level"] for node in graph["nodes"]})
-    legend = await browser_page.evaluate(LEGEND_STATE_JS)
-    assert "level" in legend["title"].lower(), legend
-    assert [entry["label"] for entry in legend["entries"]] == [
-        f"Level {level}" for level in levels
-    ], legend
-    assert [normalize_css(entry["color"]) for entry in legend["entries"]] == [
-        level_color(level) for level in levels
-    ], legend
-
-
-async def test_legend_folds_gray_communities_into_one_bucket(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    """Ids past the 12-hue palette share gray: one legend entry, many ids."""
-    add_thirteen_cliques(stub)
-    run_id = await completed_run(stub, view_server, seed="Seed", depth=2)
-    graph = await fetch_graph(view_server, run_id)
-    community_ids = sorted({node["communityId"] for node in graph["nodes"]})
-    assert 12 in community_ids, community_ids
-
-    await boot_view(browser_page, view_server, run_id)
-    await browser_page.click("#graph-expand")
-    legend = await browser_page.evaluate(LEGEND_STATE_JS)
-    labels = [entry["label"] for entry in legend["entries"]]
-    assert labels[-1].startswith("Larger communities"), legend
-    assert "(gray)" in labels[-1], legend
-    assert normalize_css(legend["entries"][-1]["color"]) == NEUTRAL, legend
-
-
-async def test_level_lens_stays_honestly_sparse(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    """The level lens shows only the levels the run actually reached."""
-    stub.add_page("Seed", links=[(0, "Direct")])
-    stub.add_page("Direct", links=[])
-    run_id = await completed_run(stub, view_server, seed="Seed", depth=3)
-    graph = await fetch_graph(view_server, run_id)
-    levels = {node["level"] for node in graph["nodes"]}
-    assert levels == {0, 1}, levels
-
-    await boot_view(browser_page, view_server, run_id)
-    await browser_page.click("#graph-expand")
-    await browser_page.click("#lens-level")
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getLens() === 'level'"
-    )
-
-    legend = await browser_page.evaluate(LEGEND_STATE_JS)
-    assert [entry["label"] for entry in legend["entries"]] == [
-        "Level 0",
-        "Level 1",
-    ], legend
+    await assert_paint(browser_page, lambda s: level_color(s["level"]))

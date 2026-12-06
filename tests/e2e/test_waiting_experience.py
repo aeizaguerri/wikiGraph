@@ -327,6 +327,19 @@ async def test_expanded_graph_keeps_close_clickable_and_traps_keyboard_focus(
     assert await browser_page.evaluate("() => window.__wikigraph.getSelected()") == "Selected article"
     assert await browser_page.get_attribute("#lens-community", "aria-pressed") == "true"
 
+    # A static graph must still repaint when its container resizes. A DOM
+    # click does not move the pointer over the canvas to force a repaint.
+    assert await browser_page.evaluate("() => window.__wikigraph.getState()") == "static"
+    await browser_page.evaluate("""() => {
+      window.redraws = 0;
+      window.__wikigraph.sigma.on('afterRender', () => window.redraws++);
+    }""")
+    for button in ["#graph-expand", "#graph-collapse"]:
+        before = await browser_page.evaluate("() => window.redraws")
+        await browser_page.locator(button).evaluate("button => button.click()")
+        await browser_page.wait_for_timeout(200)
+        assert await browser_page.evaluate("() => window.redraws") > before
+
 
 async def test_active_graph_cannot_expand_until_crawl_completes(
     stub, view_server, browser_page
