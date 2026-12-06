@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from wikigraph.crawler import CrawlRequest
+from wikigraph.crawler import DEFAULT_NODE_CAP, CrawlRequest
 from wikigraph.governor import DEFAULT_GOVERNOR, GlobalWikimediaGovernor
 from wikigraph.mediawiki import MediaWikiClient
 from wikigraph.runs import (
@@ -67,7 +67,7 @@ class CreateRunBody(CamelModel):
     seed: str = Field(min_length=1)
     depth: int = Field(default=1, ge=1, le=3)
     language: Literal["es", "en"] = "es"
-    node_cap: int = Field(default=500, ge=1, le=5000)
+    node_cap: int = Field(default=DEFAULT_NODE_CAP, ge=1, le=5000)
 
 
 class RunCreated(CamelModel):

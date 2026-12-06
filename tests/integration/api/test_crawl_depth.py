@@ -59,13 +59,13 @@ async def test_node_cap_stops_discovery_and_marks_run_truncated(client, stub):
         assert edge["target"] in node_titles
 
 
-async def test_node_cap_defaults_to_500_and_is_not_hit_below_it(client, stub):
-    stub.add_page("Hub", links=[(0, f"Article {i}") for i in range(499)])
+async def test_node_cap_defaults_to_5000_and_is_not_hit_below_it(client, stub):
+    stub.add_page("Hub", links=[(0, f"Article {i}") for i in range(4999)])
 
     default_run = await fetch_graph(
         client, await create_run(client, seed="Hub", depth=1)
     )
-    assert len(default_run["nodes"]) == 500
+    assert len(default_run["nodes"]) == 5000
     assert default_run["truncated"] is False
 
     capped_run = await fetch_graph(

@@ -34,7 +34,7 @@ async def test_variant_c_landing_is_search_first_with_supported_defaults(
     ) as launched:
         await browser_page.click("#launch-submit")
     assert (await launched.value).post_data_json == {
-        "seed": "Apache Spark", "language": "es", "depth": 2, "nodeCap": 500,
+        "seed": "Apache Spark", "language": "es", "depth": 2, "nodeCap": 5000,
     }
 
 
@@ -46,12 +46,12 @@ async def test_variant_c_keeps_the_real_node_cap_launch_default(
     browser_page.on("request", lambda request: requests.append(request))
     await browser_page.goto(str(view_server.base_url))
     assert await browser_page.get_attribute("#launch-cap", "type") == "hidden"
-    assert await browser_page.input_value("#launch-cap") == "500"
+    assert await browser_page.input_value("#launch-cap") == "5000"
     await browser_page.fill("#launch-seed", "Cap default")
     await browser_page.keyboard.press("Enter")
     await browser_page.wait_for_function("() => new URL(location.href).searchParams.has('run')", timeout=BOOT_TIMEOUT)
     launch = next(request for request in requests if request.method == "POST" and request.url.endswith("/api/runs"))
-    assert launch.post_data_json["nodeCap"] == 500
+    assert launch.post_data_json["nodeCap"] == 5000
 
 
 @pytest.mark.parametrize("browser_page", [(404,)], indirect=True)
