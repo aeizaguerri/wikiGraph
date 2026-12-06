@@ -41,6 +41,7 @@ class FakeMediaWiki:
         self.gates: dict[str, asyncio.Event] = {}
         self.fail_links_status: dict[str, int] = {}
         self.requests: list[httpx.Request] = []
+        self.generator_page_size = 500
 
     def add_page(
         self,
@@ -99,6 +100,8 @@ class FakeMediaWiki:
             return self._bad_request("unsupportedaction", params)
         if params.get("prop") == "links":
             return await self._links_response(params)
+        if params.get("generator") == "links":
+            return self._link_targets_response(params)
         if params.get("redirects") == "1":
             return self._resolve_response(params)
         return self._bad_request("unsupportedquery", params)
@@ -142,6 +145,26 @@ class FakeMediaWiki:
                 "plcontinue": "stub-batch-2",
                 "pltitles": next_title,
                 "continue": "-||",
+            }
+        return httpx.Response(200, json=body)
+
+    def _link_targets_response(self, params: dict[str, Any]) -> httpx.Response:
+        targets: dict[str, None] = {}
+        for source in params.get("titles", "").split("|"):
+            page = self.pages.get(_normalize(source))
+            if page is None:
+                continue
+            for link in page.links + (page.next_batch or []):
+                if link.namespace == 0:
+                    targets[link.title] = None
+        offset = int(params.get("gplcontinue", 0))
+        window = list(targets)[offset : offset + self.generator_page_size]
+        response = self._resolve_response({"titles": "|".join(window)})
+        body = response.json()
+        if offset + self.generator_page_size < len(targets):
+            body["continue"] = {
+                "gplcontinue": str(offset + self.generator_page_size),
+                "continue": "gplcontinue||",
             }
         return httpx.Response(200, json=body)
 

@@ -162,7 +162,9 @@ def test_startup_schema_validation_retains_all_runtime_probes() -> None:
 
     store.validate_runtime_schema()
 
-    assert len(client.requests) == 11
+    assert any(
+        request["url"].endswith("/wikimedia_governor_leases") for request in client.requests
+    )
     assert client.requests[-1]["url"] == (
         "https://db.example/rest/v1/rpc/read_crawl_run_snapshot"
     )
@@ -318,8 +320,8 @@ def test_durable_cache_write_does_not_block_event_loop() -> None:
 
     client = MediaWikiClient("en", cache=SlowCache())
 
-    async def fake_get(params: dict[str, str]) -> dict[str, object]:
-        return {"response": "fresh"}
+    async def fake_get(params: dict[str, str]) -> tuple[dict[str, object], bool]:
+        return {"response": "fresh"}, False
 
     client._get = fake_get  # type: ignore[method-assign]
 

@@ -77,10 +77,10 @@ async def test_postgrest_creation_defaults_snapshots_and_retry_preserves_quota(
     run = store.start_run(CrawlRequest(seed, 1, "en", node_cap=1), stub.transport)
     try:
         for _ in range(200):
-            if stub.requests:
+            if len(stub.requests) >= 2:
                 break
             await asyncio.sleep(0.01)
-        assert stub.requests, "crawl did not reach the gated upstream request"
+        assert len(stub.requests) >= 2, "crawl did not admit its link and target requests"
         assert _sql(f"select attempt_quota from public.crawl_runs where run_id='{run.id}'") == "7"
         _sql(
             f"update public.crawl_runs set status='recoverable', owner_token=null, "
@@ -89,7 +89,7 @@ async def test_postgrest_creation_defaults_snapshots_and_retry_preserves_quota(
         gate.set()
         await run.wait_done()
         assert _sql(
-            f"select status='recoverable' and attempt_quota=7 and attempts_used=1 "
+            f"select status='recoverable' and attempt_quota=7 and attempts_used=2 "
             f"from public.crawl_runs where run_id='{run.id}'"
         ) == "t"
 
@@ -103,19 +103,19 @@ async def test_postgrest_creation_defaults_snapshots_and_retry_preserves_quota(
             URL, JWT, rest_path="", attempt_quota=99, governor=retry_governor
         )
         before_retry = _sql(
-            f"select attempt_quota=7 and attempts_used=1 "
+            f"select attempt_quota=7 and attempts_used=2 "
             f"from public.crawl_runs where run_id='{run.id}'"
         )
         assert before_retry == "t"
         retry = retry_store.retry_run(run.id, stub.transport)
         assert retry.id == run.id
         assert _sql(
-            f"select attempt_quota=7 and attempts_used=1 "
+            f"select attempt_quota=7 and attempts_used=2 "
             f"from public.crawl_runs where run_id='{run.id}'"
         ) == "t"
         await retry.wait_done()
         assert _sql(
-            f"select status='completed' and attempt_quota=7 and attempts_used=1 "
+            f"select status='completed' and attempt_quota=7 and attempts_used=2 "
             f"from public.crawl_runs where run_id='{run.id}'"
         ) == "t"
     finally:

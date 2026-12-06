@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
 
-from wikigraph.mediawiki import ARTICLE_LINK_BATCH_SIZE, MediaWikiClient
+from wikigraph.mediawiki import (
+    ARTICLE_LINK_BATCH_SIZE,
+    ArticleLink,
+    LinkTargets,
+    MediaWikiClient,
+)
 from wikigraph.governor import DEFAULT_GOVERNOR, GlobalWikimediaGovernor
 from wikigraph.titles import clean_title
 from wikigraph.response_cache import InMemoryResponseCache, ResponseCache
@@ -136,50 +142,64 @@ class Crawler:
             if level != first_level:
                 start_at = 0
                 next_frontier = []
-            for start in range(start_at, len(frontier), ARTICLE_LINK_BATCH_SIZE):
-                source_batch = frontier[start : start + ARTICLE_LINK_BATCH_SIZE]
-                links_by_source = await client.article_links_batch(source_batch)
-                candidates: list[tuple[str, str]] = []
-                for crawled_title in source_batch:
-                    crawled += 1
-                    recent.append(crawled_title)
-                    candidates.extend(
-                        (crawled_title, cleaned)
-                        for link in links_by_source[crawled_title]
-                        if link.namespace == ARTICLE_NAMESPACE
-                        and (cleaned := clean_title(link.title))
+            starts = range(start_at, len(frontier), ARTICLE_LINK_BATCH_SIZE)
+            batches = [frontier[start : start + ARTICLE_LINK_BATCH_SIZE] for start in starts]
+            pending = _acquire(client, batches[0]) if batches else None
+            try:
+                for index, (start, source_batch) in enumerate(zip(starts, batches)):
+                    assert pending is not None
+                    links_by_source, targets = await pending
+                    pending = (
+                        _acquire(client, batches[index + 1])
+                        if index + 1 < len(batches)
+                        else None
                     )
-                # Publish acquisition progress before redirect resolution, which
-                # may wait behind the same deployment-wide request budget.
-                await self._emit_progress(crawled, len(nodes), level, recent)
-                if candidates:
-                    truncated |= await self._discover(
-                        client,
-                        candidates,
-                        level,
-                        nodes,
-                        edges,
-                        seen_edges,
-                        next_frontier,
+                    candidates: list[tuple[str, str]] = []
+                    for crawled_title in source_batch:
+                        crawled += 1
+                        recent.append(crawled_title)
+                        candidates.extend(
+                            (crawled_title, cleaned)
+                            for link in links_by_source[crawled_title]
+                            if link.namespace == ARTICLE_NAMESPACE
+                            and (cleaned := clean_title(link.title))
+                        )
+                    # Publish acquisition progress before redirect resolution, which
+                    # may wait behind the same deployment-wide request budget.
+                    await self._emit_progress(crawled, len(nodes), level, recent)
+                    if candidates:
+                        truncated |= await self._discover(
+                            client,
+                            targets,
+                            candidates,
+                            level,
+                            nodes,
+                            edges,
+                            seen_edges,
+                            next_frontier,
+                        )
+                    await self._emit_progress(crawled, len(nodes), level, recent)
+                    await self._emit_checkpoint(
+                        CrawlCheckpoint(
+                            level=level,
+                            frontier=list(frontier),
+                            batch_start=start + len(source_batch),
+                            next_frontier=list(next_frontier),
+                            current_batch=list(source_batch),
+                            continuation=None,
+                            nodes=list(nodes.values()),
+                            edges=list(edges),
+                            truncated=truncated,
+                            crawled=crawled,
+                            recent=list(recent),
+                        )
                     )
-                await self._emit_progress(crawled, len(nodes), level, recent)
-                await self._emit_checkpoint(
-                    CrawlCheckpoint(
-                        level=level,
-                        frontier=list(frontier),
-                        batch_start=start + len(source_batch),
-                        next_frontier=list(next_frontier),
-                        current_batch=list(source_batch),
-                        continuation=None,
-                        nodes=list(nodes.values()),
-                        edges=list(edges),
-                        truncated=truncated,
-                        crawled=crawled,
-                        recent=list(recent),
-                    )
-                )
-                if truncated:
-                    break
+                    if truncated:
+                        break
+            finally:
+                if pending is not None:
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
             frontier = next_frontier
 
         return CrawlResult(
@@ -193,6 +213,7 @@ class Crawler:
     async def _discover(
         self,
         client: MediaWikiClient,
+        targets: LinkTargets,
         candidates: list[tuple[str, str]],
         level: int,
         nodes: dict[str, GraphNode],
@@ -202,7 +223,7 @@ class Crawler:
     ) -> bool:
         """Canonicalize candidates and grow the graph. Returns True if truncated."""
         unique_titles = list(dict.fromkeys(title for _, title in candidates))
-        resolved = await client.resolve_titles(unique_titles)
+        resolved = await client.resolve_link_targets(targets, unique_titles)
         truncated = False
         for source, title in candidates:
             resolution = resolved[title]
@@ -234,3 +255,10 @@ class Crawler:
             await self._on_progress(
                 Progress(crawled, discovered, level, list(recent))
             )
+
+
+def _acquire(
+    client: MediaWikiClient, sources: list[str]
+) -> asyncio.Future[tuple[dict[str, list[ArticleLink]], LinkTargets]]:
+    """Start fetching a batch's links and resolved targets concurrently."""
+    return asyncio.gather(client.article_links_batch(sources), client.link_targets(sources))

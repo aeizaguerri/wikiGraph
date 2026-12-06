@@ -58,6 +58,12 @@ class ResolvedTitle:
     missing: bool
 
 
+@dataclass(frozen=True)
+class LinkTargets:
+    mapping: dict[str, str]
+    pages_by_title: dict[str, dict[str, Any]]
+
+
 class MediaWikiError(RuntimeError):
     pass
 
@@ -93,7 +99,6 @@ class MediaWikiClient:
         self._clock = clock or SystemClock()
         self._jitter = jitter or (lambda value: value * random.uniform(0.5, 1.5))
         self._wall_clock = wall_clock
-        self._last_request_had_overload = False
         self._http = httpx.AsyncClient(
             base_url=f"https://{language}.wikipedia.org",
             headers={"User-Agent": configured_user_agent()},
@@ -118,6 +123,7 @@ class MediaWikiClient:
             "formatversion": "2",
             "prop": "links",
             "titles": "|".join(titles),
+            "plnamespace": "0",
             "pllimit": "max",
         }
         links_by_title: dict[str, list[ArticleLink]] = {title: [] for title in titles}
@@ -172,16 +178,60 @@ class MediaWikiClient:
                     continuation_identity(params),
                 ),
             )
-            query = body.get("query", {})
-            mapping: dict[str, str] = {
-                entry["from"]: entry["to"] for entry in query.get("normalized", [])
-            }
-            mapping.update(
-                {entry["from"]: entry["to"] for entry in query.get("redirects", [])}
-            )
-            pages_by_title = {page["title"]: page for page in query.get("pages", [])}
+            mapping, pages_by_title = _resolution_facts(body.get("query", {}))
             for original in batch:
                 resolved[original] = self._resolve_one(original, mapping, pages_by_title)
+        return resolved
+
+    async def link_targets(self, sources: list[str]) -> LinkTargets:
+        """Resolve the Article link targets of up to 50 `sources`, 500 per request."""
+        if len(sources) > ARTICLE_LINK_BATCH_SIZE:
+            raise ValueError("article link batches cannot exceed 50 Articles")
+        params: dict[str, str] = {
+            "action": "query",
+            "format": "json",
+            "formatversion": "2",
+            "generator": "links",
+            "titles": "|".join(sources),
+            "gplnamespace": "0",
+            "gpllimit": "max",
+            "redirects": "1",
+        }
+        request_identity = normalized_titles(sources)
+        targets = LinkTargets({}, {})
+        while True:
+            body = await self._cached_get(
+                params,
+                ResponseCacheKey(
+                    "redirects", self._language, request_identity,
+                    continuation_identity(params),
+                ),
+            )
+            mapping, pages_by_title = _resolution_facts(body.get("query", {}))
+            targets.mapping.update(mapping)
+            targets.pages_by_title.update(pages_by_title)
+            continuation = body.get("continue")
+            if not continuation:
+                return targets
+            params = {
+                **params,
+                **{
+                    key: str(value)
+                    for key, value in continuation.items()
+                    if key != "continue"
+                },
+            }
+
+    async def resolve_link_targets(
+        self, targets: LinkTargets, titles: list[str]
+    ) -> dict[str, ResolvedTitle]:
+        resolved = {
+            title: self._resolve_one(title, targets.mapping, targets.pages_by_title)
+            for title in titles
+            if _final_title(title, targets.mapping) in targets.pages_by_title
+        }
+        unlisted = [title for title in titles if title not in resolved]
+        resolved.update(await self.resolve_titles(unlisted))
         return resolved
 
     @staticmethod
@@ -190,18 +240,15 @@ class MediaWikiClient:
         mapping: dict[str, str],
         pages_by_title: dict[str, dict[str, Any]],
     ) -> ResolvedTitle:
-        current = original
-        seen: set[str] = set()
-        while current in mapping and current not in seen:
-            seen.add(current)
-            current = mapping[current]
+        current = _final_title(original, mapping)
         page = pages_by_title.get(current)
         if page is None:
             return ResolvedTitle(current, 0, True)
         return ResolvedTitle(page["title"], page.get("ns", 0), "missing" in page)
 
-    async def _get(self, params: dict[str, str]) -> dict[str, Any]:
-        self._last_request_had_overload = False
+    async def _get(self, params: dict[str, str]) -> tuple[dict[str, Any], bool]:
+        """Return the body and whether any attempt for it was overloaded."""
+        had_overload = False
         for attempt in range(1, 11):
             response = await self._governor.request(
                 self._owner, lambda: self._http.get("/w/api.php", params=params)
@@ -242,9 +289,9 @@ class MediaWikiClient:
                         else "unknown"
                     )
                     raise MediaWikiError(f"MediaWiki API error: {code}")
-                return body
+                return body, had_overload
 
-            self._last_request_had_overload = True
+            had_overload = True
             assert delay is not None
             await self._governor.record_overload(delay)
             if attempt == 10:
@@ -293,8 +340,8 @@ class MediaWikiClient:
         )
         if cached is not None:
             return cached
-        body = await self._get(params)
-        if not self._last_request_had_overload:
+        body, had_overload = await self._get(params)
+        if not had_overload:
             if isinstance(self._cache, SupabaseResponseCache):
                 await asyncio.to_thread(self._cache.put, key, body)
             else:
@@ -303,3 +350,19 @@ class MediaWikiClient:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+
+def _resolution_facts(
+    query: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    mapping = {entry["from"]: entry["to"] for entry in query.get("normalized", [])}
+    mapping.update({entry["from"]: entry["to"] for entry in query.get("redirects", [])})
+    return mapping, {page["title"]: page for page in query.get("pages", [])}
+
+
+def _final_title(title: str, mapping: dict[str, str]) -> str:
+    seen: set[str] = set()
+    while title in mapping and title not in seen:
+        seen.add(title)
+        title = mapping[title]
+    return title

@@ -165,14 +165,15 @@ def test_terminal_and_expired_runs_are_unchanged() -> None:
 
 def test_cancel_clears_pending_queue_and_denies_before_and_after_wait() -> None:
     run_id, _, _ = _new_run()
-    blocker = str(uuid.uuid4())
+    blockers = [str(uuid.uuid4()) for _ in range(3)]
+    granted_blockers: list[str] = []
     queued = str(uuid.uuid4())
-    blocker_granted = False
     try:
         # Wait through unrelated in-flight/rate-window denials without resetting
-        # shared governor state, then hold the grant while this run queues.
-        _acquire_until_granted(blocker, "cancel-test-blocker")
-        blocker_granted = True
+        # shared governor state, then hold every lease while this run queues.
+        for blocker in blockers:
+            _acquire_until_granted(blocker, "cancel-test-blocker")
+            granted_blockers.append(blocker)
         waiting = _rpc("acquire_wikimedia_attempt", {
             "p_request_id": queued, "p_owner": run_id,
         })
@@ -187,9 +188,9 @@ def test_cancel_clears_pending_queue_and_denies_before_and_after_wait() -> None:
             f"select count(*) from public.wikimedia_governor_queue where owner='{run_id}'"
         ) == "0"
         assert _sql(
-            f"select in_flight and current_request='{blocker}'::uuid and current_owner='cancel-test-blocker' "
-            f"from public.wikimedia_governor_state where singleton"
-        ) == "t"
+            f"select count(*) from public.wikimedia_governor_leases "
+            f"where owner='cancel-test-blocker'"
+        ) == "3"
 
         # A request already waiting when cancellation commits, and a later retry,
         # are both denied by the durable run status rather than receiving a grant.
@@ -206,13 +207,14 @@ def test_cancel_clears_pending_queue_and_denies_before_and_after_wait() -> None:
         try:
             _cancel(run_id)
         finally:
-            if blocker_granted:
-                _release(blocker)
-            else:
-                _sql(
-                    f"delete from public.wikimedia_governor_queue "
-                    f"where request_id='{blocker}'::uuid"
-                )
+            for blocker in blockers:
+                if blocker in granted_blockers:
+                    _release(blocker)
+                else:
+                    _sql(
+                        f"delete from public.wikimedia_governor_queue "
+                        f"where request_id='{blocker}'::uuid"
+                    )
 
 
 def test_cancel_preserves_already_granted_charge_and_request_history() -> None:
@@ -229,9 +231,9 @@ def test_cancel_preserves_already_granted_charge_and_request_history() -> None:
             f"from public.crawl_runs where run_id='{run_id}'"
         ) == "t"
         assert _sql(
-            f"select in_flight and current_request='{request_id}'::uuid and current_owner='{run_id}' "
-            f"from public.wikimedia_governor_state where singleton"
-        ) == "t"
+            f"select count(*) from public.wikimedia_governor_leases "
+            f"where request_id='{request_id}'::uuid and owner='{run_id}'"
+        ) == "1"
     finally:  # Cancel the run and release any granted lease for local isolation.
         try:
             _cancel(run_id)

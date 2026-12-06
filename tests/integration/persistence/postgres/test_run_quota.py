@@ -25,15 +25,25 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+Scripted = list[tuple[int, dict[str, Any], dict[str, str]]]
+
+
 class ScriptedWiki(httpx.AsyncBaseTransport):
-    def __init__(self, responses: list[tuple[int, dict[str, Any], dict[str, str]]]) -> None:
-        self.responses = list(responses)
+    """Serves link and link-target requests from separate scripts, as they run concurrently."""
+
+    def __init__(self, links: Scripted, targets: Scripted) -> None:
+        self.links = list(links)
+        self.targets = list(targets)
         self.requests: list[httpx.Request] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        status, body, headers = self.responses.pop(0)
+        script = self.targets if request.url.params.get("generator") == "links" else self.links
+        status, body, headers = script.pop(0)
         return httpx.Response(status, json=body, headers=headers, request=request)
+
+    def link_requests(self) -> list[httpx.Request]:
+        return [r for r in self.requests if r.url.params.get("prop") == "links"]
 
 
 def _headers() -> dict[str, str]:
@@ -51,16 +61,20 @@ async def _row(client: httpx.AsyncClient, run_id: str) -> dict[str, Any]:
     return response.json()[0]
 
 
-def _successful_responses() -> list[tuple[int, dict[str, Any], dict[str, str]]]:
-    return [
-        (429, {"error": {"code": "ratelimited"}}, {"Retry-After": "0"}),
-        (503, {"error": {"code": "maxlag", "lag": 0}}, {}),
-        (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Alias"}]}]}, "continue": {"plcontinue": "next", "pltitles": "Seed", "continue": "-||"}}, {}),
-        (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Other"}]}]}}, {}),
-        (200, {"query": {"redirects": [{"from": "Alias", "to": "Canonical"}], "pages": [{"title": "Canonical", "ns": 0}, {"title": "Other", "ns": 0}]}}, {}),
-        # The overloaded initial request is not cached; serve its same successful page once more.
-        (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Alias"}]}]}, "continue": {"plcontinue": "next", "pltitles": "Seed", "continue": "-||"}}, {}),
-    ]
+def _successful_wiki() -> ScriptedWiki:
+    return ScriptedWiki(
+        links=[
+            (429, {"error": {"code": "ratelimited"}}, {"Retry-After": "0"}),
+            (503, {"error": {"code": "maxlag", "lag": 0}}, {}),
+            (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Alias"}]}]}, "continue": {"plcontinue": "next", "pltitles": "Seed", "continue": "-||"}}, {}),
+            (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Other"}]}]}}, {}),
+            # The overloaded initial request is not cached; serve its same successful page once more.
+            (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Alias"}]}]}, "continue": {"plcontinue": "next", "pltitles": "Seed", "continue": "-||"}}, {}),
+        ],
+        targets=[
+            (200, {"query": {"redirects": [{"from": "Alias", "to": "Canonical"}], "pages": [{"title": "Canonical", "ns": 0}, {"title": "Other", "ns": 0}]}}, {}),
+        ],
+    )
 
 
 async def test_attempts_count_retries_continuation_and_redirect_but_not_cache_hits() -> None:
@@ -72,13 +86,13 @@ async def test_attempts_count_retries_continuation_and_redirect_but_not_cache_hi
     store = SupabaseCrawlRunStore(
         URL, JWT, rest_path="", governor=governor, cache=cache, attempt_quota=5
     )
-    transport = ScriptedWiki(_successful_responses())
+    transport = _successful_wiki()
     try:
         first = store.start_run(CrawlRequest("Seed", 1, "en", node_cap=4), transport)
         await asyncio.wait_for(first.wait_done(), 30)
         assert first.status is RunStatus.COMPLETED
         assert len(transport.requests) == 5
-        assert [dict(request.url.params).get("plcontinue") for request in transport.requests] == [None, None, None, "next", None]
+        assert [request.url.params.get("plcontinue") for request in transport.link_requests()] == [None, None, None, "next"]
         async with httpx.AsyncClient(timeout=10) as db:
             first_row = await _row(db, first.id)
             assert first_row["attempts_used"] == 5
@@ -117,10 +131,10 @@ async def test_exhaustion_is_stable_failed_terminal_without_graph_or_retry() -> 
         cache=InMemoryResponseCache(),
         attempt_quota=1,
     )
-    transport = ScriptedWiki([
-        (200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Child"}]}]}}, {}),
-        (200, {"query": {"pages": [{"title": "Child", "ns": 0}]}}, {}),
-    ])
+    transport = ScriptedWiki(
+        links=[(200, {"query": {"pages": [{"title": "Seed", "links": [{"ns": 0, "title": "Child"}]}]}}, {})],
+        targets=[(200, {"query": {"pages": [{"title": "Child", "ns": 0}]}}, {})],
+    )
     try:
         run = store.start_run(CrawlRequest("Seed", 1, "en", node_cap=2), transport)
         await asyncio.wait_for(run.wait_done(), 30)

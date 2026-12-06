@@ -26,6 +26,7 @@ TABLES = (
     "upstream_response_cache",
     "wikimedia_governor_state",
     "wikimedia_governor_queue",
+    "wikimedia_governor_leases",
 )
 
 

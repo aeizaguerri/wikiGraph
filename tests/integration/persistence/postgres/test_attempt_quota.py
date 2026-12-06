@@ -70,7 +70,7 @@ async def drain_test_admissions() -> AsyncIterator[None]:
 def _request_consumed(request_id: str, owner: str) -> bool:
     safe_id = str(uuid.UUID(request_id))
     if owner != safe_id and not _is_uuid(owner):
-        return _sql(f"select count(*) from public.wikimedia_governor_state where current_request='{safe_id}' and in_flight") == "1"
+        return _sql(f"select count(*) from public.wikimedia_governor_leases where request_id='{safe_id}'") == "1"
     if _is_uuid(owner):
         return _sql(f"select count(*) from public.crawl_runs where run_id='{owner}' and '{safe_id}'::uuid = any(admitted_request_ids)") == "1"
     return False
@@ -136,8 +136,19 @@ async def _admit(client: httpx.AsyncClient, owner: str, request_id: str) -> dict
     return decision
 
 
+async def _admit_until_granted(client: httpx.AsyncClient, owner: str, request_id: str) -> None:
+    for _ in range(100):
+        decision = await _admit(client, owner, request_id)
+        if decision["granted"]:
+            return
+        assert decision["denial_code"] is None, decision
+        await asyncio.sleep(min(max(float(decision["retry_after_seconds"]), 0.01), 0.1))
+    raise AssertionError(f"admission was not granted: {request_id}")
+
+
 def _reset_window() -> None:
-    _sql("update public.wikimedia_governor_state set in_flight=false,current_request=null,current_owner=null,lease_until=null,starts='{}',attempts='{}' where singleton")
+    _sql("delete from public.wikimedia_governor_leases")
+    _sql("update public.wikimedia_governor_state set attempts='{}' where singleton")
 
 
 async def test_exact_run_limit_and_consumed_identity_cannot_be_replayed() -> None:
@@ -236,24 +247,16 @@ async def test_independent_clients_obey_independent_run_quotas_and_legacy_owner_
         run_one, run_two = await asyncio.gather(_create_run(one, 1), _create_run(two, 1))
         _reset_window()
         first_id, second_id = str(uuid.uuid4()), str(uuid.uuid4())
-        first, second = await asyncio.gather(
-            _admit(one, run_one, first_id),
-            _admit(two, run_two, second_id),
+        await asyncio.gather(
+            _admit_until_granted(one, run_one, first_id),
+            _admit_until_granted(two, run_two, second_id),
         )
-        assert sorted([first["granted"], second["granted"]]) == [False, True]
-        # Release whichever run acquired the singleton lease before retrying the other.
-        for request_id, result in ((first_id, first), (second_id, second)):
-            if result["granted"]:
-                await _release(one if request_id == first_id else two, request_id)
-        _reset_window()
-        for run_id, result, client, request_id in (
-            (run_one, first, one, first_id), (run_two, second, two, second_id)
-        ):
-            if not result["granted"]:
-                retried = await _admit(client, run_id, request_id)
-                assert retried["granted"] is True
-                await _release(client, request_id)
+        assert _sql(f"select count(*) from public.wikimedia_governor_leases where request_id in ('{first_id}','{second_id}')") == "2"
+        await asyncio.gather(_release(one, first_id), _release(two, second_id))
         assert _sql(f"select sum(attempts_used) from public.crawl_runs where run_id in ('{run_one}','{run_two}')") == "2"
+        for client, run_id in ((one, run_one), (two, run_two)):
+            exhausted = await _admit(client, run_id, str(uuid.uuid4()))
+            assert exhausted["denial_code"] == "run_quota_exhausted"
 
         # A non-UUID owner is launch validation: it still counts globally, not per run.
         _reset_window()
