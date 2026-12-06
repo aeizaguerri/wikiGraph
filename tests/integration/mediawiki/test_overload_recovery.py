@@ -30,7 +30,8 @@ class ScriptedUpstream(httpx.AsyncBaseTransport):
         self.requests = 0
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        del request
+        if request.url.params.get("generator") == "links":
+            return httpx.Response(200, json={"batchcomplete": True, "query": {"pages": []}})
         self.requests += 1
         return self.responses.pop(0)
 
@@ -128,9 +129,9 @@ async def test_retry_after_accepts_zero_seconds_and_http_dates() -> None:
     )
     try:
         await client.article_links("Hub")
-        assert clock.current == 0.5
+        assert clock.current == 0.0
         await client.article_links("Hub")
-        assert clock.current == 21.0
+        assert clock.current == 20.0
     finally:
         await client.aclose()
 
