@@ -22,7 +22,7 @@ All paths below are relative to the repo root. `W=.agents/skills/verify-wikigrap
   WIKIGRAPH_USER_AGENT="wikiGraph/0.1 (https://github.com/<owner>/wikiGraph; <email>)"
   ```
 
-  `wgv launch` loads it into the server it starts, and `wgv doctor` uses it for the Wikipedia probe. Precedence is shell env < `.env.verify` < `--env K=V`. Production keys (`WIKIGRAPH_ENV`, `SUPABASE_*`, `PG*`, `DATABASE_URL`, the operator token) are rejected in the file. Keep the value starting with `wikiGraph/`.
+  `wgv launch` loads it into the server it starts, and `wgv doctor` uses it for the Wikipedia probe. Precedence is shell env < `.env.verify` < `--env K=V`. In a linked worktree (which never gets untracked files), `wgv` uses the worktree's own `.env.verify` if present, otherwise the main checkout's. `doctor` prints which file it loaded. A worktree still needs its own `uv sync --all-groups` so the server runs the worktree's code. Production keys (`WIKIGRAPH_ENV`, `SUPABASE_*`, `PG*`, `DATABASE_URL`, the operator token) are rejected in the file. Keep the value starting with `wikiGraph/`.
 
 ## Launch
 
