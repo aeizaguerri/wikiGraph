@@ -683,6 +683,7 @@ class SupabaseCrawlRunStore:
             "upstream_response_cache",
             "wikimedia_governor_state",
             "wikimedia_governor_queue",
+            "wikimedia_governor_leases",
         ):
             self._request_url(
                 self._rest_endpoint(table),

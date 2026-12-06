@@ -27,6 +27,8 @@ class PublicLifecycleTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         params = dict(request.url.params)
+        if params.get("generator") == "links":
+            return httpx.Response(200, json={"query": {"pages": [{"title": "Leaf", "ns": 0}]}})
         if params.get("redirects") == "1":
             titles = params["titles"].split("|")
             pages = [{"title": title, "ns": 0} for title in titles]
@@ -117,8 +119,9 @@ async def test_real_public_lifecycle_persists_overload_wait_and_resumes_same_run
             graph = await fetch_graph(client, run_id)
 
     assert transport.overload_attempts == 10
-    overload_requests = transport.requests[1:11]
-    assert all(dict(request.url.params).get("prop") == "links" for request in overload_requests)
+    overload_requests = [
+        request for request in transport.requests if request.url.params.get("prop") == "links"
+    ][:10]
     assert {dict(request.url.params)["titles"] for request in overload_requests} == {"Hub"}
     assert {node["title"] for node in graph["nodes"]} == {"Hub", "Leaf"}
     assert len(graph["edges"]) == 1
