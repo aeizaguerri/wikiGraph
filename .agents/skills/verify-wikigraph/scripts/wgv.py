@@ -39,6 +39,10 @@ EVIDENCE = ROOT / "evidence"
 LOGS = ROOT / "logs"
 PY = REPO / ".venv" / "bin" / "python"
 STATIC_INDEX = REPO / "src" / "wikigraph" / "static" / "index.html"
+# Local, git-ignored (.gitignore: `.env.*`) settings for verification servers
+# only, e.g. WIKIGRAPH_USER_AGENT. Not exported to the shell or read by pytest.
+ENV_FILE = REPO / ".env.verify"
+DEFAULT_USER_AGENT = "wikiGraph/0.1 (educational article-link crawler)"
 
 # Small, fast real-Wikipedia default: depth 1 of Apache Spark (es) is ~1-4
 # upstream requests and roughly 100-200 nodes.
@@ -50,6 +54,31 @@ STRIP_ENV = re.compile(r"^(WIKIGRAPH_ENV|SUPABASE_.*|DATABASE_URL|PG.*|WIKIGRAPH
 
 
 # ---------------------------------------------------------------- utilities
+def load_env_file() -> dict[str, str]:
+    """KEY=VALUE lines from .env.verify; blank lines and # comments ignored."""
+    if not ENV_FILE.is_file():
+        return {}
+    values: dict[str, str] = {}
+    for number, raw in enumerate(ENV_FILE.read_text().splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.removeprefix("export ").partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            die(f"{ENV_FILE}:{number}: expected KEY=VALUE")
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if STRIP_ENV.match(key):
+            die(f"{ENV_FILE}:{number}: {key} is not allowed; verification servers never use production settings")
+        values[key] = value
+    return values
+
+
+def user_agent() -> str:
+    return load_env_file().get("WIKIGRAPH_USER_AGENT") or os.environ.get("WIKIGRAPH_USER_AGENT") or DEFAULT_USER_AGENT
+
+
 def die(message: str, code: int = 1) -> None:
     print(f"wgv: {message}", file=sys.stderr)
     sys.exit(code)
@@ -63,7 +92,7 @@ def http(url: str, *, method: str = "GET", body: Any = None, timeout: float = 10
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, method=method)
     # Wikimedia rejects urllib's default UA with 403; reuse the app's identity.
-    request.add_header("User-Agent", os.environ.get("WIKIGRAPH_USER_AGENT", "wikiGraph/0.1 (educational article-link crawler)"))
+    request.add_header("User-Agent", user_agent())
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
@@ -145,7 +174,9 @@ def cmd_launch(args: argparse.Namespace) -> None:
     directory.mkdir(parents=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     log_path = LOGS / f"{args.name}-{stamp()}.log"
+    # Precedence: shell < .env.verify < --env.
     env = {k: v for k, v in os.environ.items() if not STRIP_ENV.match(k)}
+    env.update(load_env_file())
     for pair in args.env:
         key, _, value = pair.partition("=")
         env[key] = value
@@ -159,6 +190,7 @@ def cmd_launch(args: argparse.Namespace) -> None:
         "name": args.name, "pid": proc.pid, "pgid": proc.pid, "port": port, "url": url,
         "log": str(log_path), "head": git_head(), "started": stamp(),
         "user_agent_configured": bool(env.get("WIKIGRAPH_USER_AGENT")),
+        "env_file": str(ENV_FILE) if ENV_FILE.is_file() else None,
         "frontend_drift_at_launch": frontend_drift(),
     }
     (directory / "instance.json").write_text(json.dumps(inst, indent=2))
@@ -219,7 +251,7 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     checks.append(("Wikipedia reachable", status == 200, f"HTTP {status}"))
     checks.append(("User-Agent configured", inst["user_agent_configured"],
                    "WIKIGRAPH_USER_AGENT set" if inst["user_agent_configured"]
-                   else "default UA: Wikimedia caps it at ~10 req/min; keep runs at depth 1"))
+                   else f"default UA: Wikimedia caps it at ~10 req/min; set it in {ENV_FILE.name}"))
     failed = False
     for label, passed, detail in checks:
         soft = label in {"committed bundle current", "User-Agent configured"}

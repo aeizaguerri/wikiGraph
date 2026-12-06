@@ -15,7 +15,14 @@ All paths below are relative to the repo root. `W=.agents/skills/verify-wikigrap
 - Chromium for Playwright: `uv run playwright install chromium` (skip if `~/.cache/ms-playwright/chromium-*` exists).
 - Outbound HTTPS to `*.wikipedia.org`.
 - Only if you verify frontend source changes: `npm --prefix frontend ci`.
-- Optional: export `WIKIGRAPH_USER_AGENT='wikiGraph/0.1 (https://…; contact)'` with the user's own contact. Without it, Wikimedia limits the app to about 10 requests a minute. Depth-1 runs still finish in seconds. Never invent contact details.
+- Optional but recommended: put the user's own Wikimedia User-Agent in `.env.verify` at the repo root. Without it, Wikimedia limits the app to about 10 requests a minute. Depth-1 runs still finish in seconds. Never invent contact details. If the file is missing, ask the user to create it rather than writing one yourself.
+
+  ```sh
+  # .env.verify — git-ignored by `.env.*`; read only by wgv, never by the shell or pytest
+  WIKIGRAPH_USER_AGENT="wikiGraph/0.1 (https://github.com/<owner>/wikiGraph; <email>)"
+  ```
+
+  `wgv launch` loads it into the server it starts, and `wgv doctor` uses it for the Wikipedia probe. Precedence is shell env < `.env.verify` < `--env K=V`. Production keys (`WIKIGRAPH_ENV`, `SUPABASE_*`, `PG*`, `DATABASE_URL`, the operator token) are rejected in the file. Keep the value starting with `wikiGraph/`.
 
 ## Launch
 
