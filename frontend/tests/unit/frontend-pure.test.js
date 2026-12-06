@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { clampCap } from "../../src/launcher.js";
 import {
   communityColor,
+  legendData,
   levelColor,
+  nodeAppearance,
   nodeSize,
   parseLens,
   wikipediaUrl,
@@ -60,4 +62,62 @@ test("wikipediaUrl encodes titles after replacing spaces with underscores", () =
     wikipediaUrl("en", "C++/C#? & spaces"),
     "https://en.wikipedia.org/wiki/C%2B%2B%2FC%23%3F_%26_spaces",
   );
+});
+
+const node = (fields) => ({
+  communityColor: "#d65151", levelColor: "#a9c3ea", isSeed: false, label: "A", ...fields,
+});
+
+test("nodeAppearance paints the active lens and highlights the Seed page at rest", () => {
+  assert.equal(nodeAppearance(node(), "community", null).color, "#d65151");
+  assert.equal(nodeAppearance(node(), "level", null).color, "#a9c3ea");
+  assert.equal(nodeAppearance(node(), "community", null).highlighted, undefined);
+  assert.equal(nodeAppearance(node({ isSeed: true }), "level", null).highlighted, true);
+});
+
+test("nodeAppearance lets the spotlight own the canvas", () => {
+  const seed = node({ isSeed: true });
+  assert.deepEqual(
+    nodeAppearance(seed, "community", "dimmed"),
+    { ...seed, color: "#151b2c", highlighted: false, label: null },
+  );
+  assert.equal(nodeAppearance(seed, "community", "neighbor").highlighted, undefined);
+  assert.equal(nodeAppearance(seed, "community", "neighbor").color, "#d65151");
+  assert.equal(nodeAppearance(node(), "level", "focus").highlighted, true);
+  assert.equal(nodeAppearance(node(), "level", "focus").label, "A");
+});
+
+test("legendData lists the communities present, in id order, with their hues", () => {
+  const nodes = [{ communityId: 10, level: 1 }, { communityId: 2, level: 0 }, { communityId: 10, level: 2 }];
+  assert.deepEqual(legendData("community", nodes), {
+    encoding: "community",
+    title: "Color = community",
+    entries: [
+      { label: "Community 2", color: "#9f51d6" },
+      { label: "Community 10", color: "#cb51d6" },
+    ],
+  });
+});
+
+test("legendData folds community ids past the palette into one gray entry", () => {
+  const ids = (count) => Array.from({ length: count }, (_, communityId) => ({ communityId, level: 0 }));
+  const thirteen = legendData("community", ids(13)).entries;
+  assert.equal(thirteen.length, 13);
+  assert.deepEqual(thirteen.at(-1), { label: "Larger communities (gray)", color: "#808080" });
+  assert.deepEqual(
+    legendData("community", ids(15)).entries.at(-1),
+    { label: "Larger communities ×3 (gray)", color: "#808080" },
+  );
+});
+
+test("legendData shows only the levels the run reached", () => {
+  const nodes = [{ communityId: 0, level: 1 }, { communityId: 0, level: 0 }];
+  assert.deepEqual(legendData("level", nodes), {
+    encoding: "level",
+    title: "Color = level",
+    entries: [
+      { label: "Level 0", color: "#f2f6ff" },
+      { label: "Level 1", color: "#a9c3ea" },
+    ],
+  });
 });
