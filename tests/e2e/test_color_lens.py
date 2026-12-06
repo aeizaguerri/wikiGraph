@@ -17,7 +17,8 @@ from typing import Any
 import httpx
 
 from tests.support.browser import boot_view, completed_run
-from tests.support.api import fetch_graph, wait_static
+from tests.support.api import fetch_graph
+from tests.support.graph import wait_static
 from tests.support.mediawiki import FakeMediaWiki
 
 # The pinned lens contract, mirrored from frontend/src/experience.js:

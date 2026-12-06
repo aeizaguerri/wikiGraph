@@ -1,13 +1,30 @@
 """Shared graph fixtures and browser-observable physics helpers."""
 
+import re
+from pathlib import Path
 from typing import Any
 
+from tests.support.browser import BOOT_TIMEOUT
 from tests.support.mediawiki import FakeMediaWiki
 
-# Outlast the frontend settle (6000 ms) and bounded decay (1500 ms).
-STATIC_WAIT = 14_000
+_EXPERIENCE_JS = Path(__file__).resolve().parents[2] / "frontend" / "src" / "experience.js"
 
-DECAY_WAIT = 4_000
+
+def _frontend_ms(name: str) -> int:
+    match = re.search(rf"^const {name} = (\d+);$", _EXPERIENCE_JS.read_text(), re.MULTILINE)
+    assert match, f"{name} not found in {_EXPERIENCE_JS}"
+    return int(match.group(1))
+
+
+# Wait budgets derive from the frontend's own physics timers.
+SETTLE_MS = _frontend_ms("SETTLE_MS")
+DECAY_MS = _frontend_ms("DECAY_MS")
+# Slack for timer dispatch, worker shutdown and the waiter's polling.
+TIMER_SLACK_MS = 2_500
+# Boot, the full settle, then one decay: a snapshot that changes topology
+# just after settle ends re-heats the graph before it can rest.
+STATIC_WAIT = BOOT_TIMEOUT + SETTLE_MS + DECAY_MS
+DECAY_WAIT = DECAY_MS + TIMER_SLACK_MS
 
 POSITIONS_JS = """
 () => {
@@ -44,9 +61,12 @@ def populate(stub: FakeMediaWiki) -> None:
     stub.add_page("Selva")
     stub.add_page("Física")
 
-async def wait_static(page: Any, timeout: int = STATIC_WAIT) -> None:
-    await page.wait_for_function("() => window.__wikigraph.getState() === 'static'",
-                                 timeout=timeout)
+async def wait_static(page: Any, condition: str = "true") -> None:
+    """The physics contract at rest, optionally with an extra page condition."""
+    await page.wait_for_function(
+        f"() => window.__wikigraph?.getState() === 'static' && ({condition})",
+        timeout=STATIC_WAIT,
+    )
 
 async def page_decay(page: Any) -> None:
     await page.wait_for_function(

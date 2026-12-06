@@ -13,6 +13,7 @@ import pytest
 from tests.support.browser_diagnostics import GraphClickDiagnostics
 from tests.support.browser import BOOT_TIMEOUT, view_url
 from tests.support.api import collect_events, create_run
+from tests.support.graph import wait_static
 from wikigraph.runs import OVERLOAD_WAITING_EVENT, RunEvent, RunStatus
 
 
@@ -275,10 +276,7 @@ async def test_expanded_graph_keeps_close_clickable_and_traps_keyboard_focus(
     run_id = await create_run(view_server, seed="Focus graph", depth=1)
     await browser_page.set_viewport_size({"width": 1280, "height": 800})
     await browser_page.goto(view_url(view_server, run_id))
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph?.getState() === 'static' && window.__wikigraph.graph.hasNode('Selected article')",
-        timeout=BOOT_TIMEOUT,
-    )
+    await wait_static(browser_page, "window.__wikigraph.graph.hasNode('Selected article')")
     click_state = await browser_page.evaluate("""() => {
           const attrs = window.__wikigraph.graph.getNodeAttributes('Selected article');
           const projected = window.__wikigraph.sigma.graphToViewport({x: attrs.x, y: attrs.y});

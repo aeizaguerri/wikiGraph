@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from tests.support.browser import boot_view, completed_run
-from tests.support.api import wait_static
+from tests.support.graph import wait_static
 from tests.support.mediawiki import FakeMediaWiki
 
 STATE_SPOTLIGHT_JS = "() => window.__wikigraph.getSpotlight()"
