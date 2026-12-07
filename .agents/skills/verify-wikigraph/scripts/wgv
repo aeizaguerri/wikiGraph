@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# wikiGraph verification harness. Usage: wgv {launch|doctor|journey|list|stop} [--help]
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+exec "$repo/.venv/bin/python" "$here/wgv.py" "$@"

@@ -3,7 +3,7 @@
 // replace the landing surface without losing the launch contract.
 export const CAP_MIN = 1;
 export const CAP_MAX = 5000;
-export const DEFAULT_CAP = 500;
+export const DEFAULT_CAP = CAP_MAX;
 
 export function clampCap(raw) {
   const parsed = Number.parseInt(raw, 10);

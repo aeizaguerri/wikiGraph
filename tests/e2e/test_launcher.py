@@ -33,7 +33,7 @@ async def test_variant_c_landing_is_search_first_with_supported_defaults(
     ) as launched:
         await browser_page.click("#launch-submit")
     assert (await launched.value).post_data_json == {
-        "seed": "Apache Spark", "language": "es", "depth": 2, "nodeCap": 500,
+        "seed": "Apache Spark", "language": "es", "depth": 2, "nodeCap": 5000,
     }
 
 
