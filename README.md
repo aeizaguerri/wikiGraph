@@ -2,6 +2,8 @@
 
 wikiGraph crawls the links between Wikipedia articles and draws them as an interactive directed graph. You give it a seed article, an edition (Spanish or English), a depth, and a node cap. It crawls breadth-first, streams progress to the browser, and gives each run a URL you can reopen.
 
+The [`docs/`](docs/README.md) folder explains the architecture, the run lifecycle, the database, and deployment in depth.
+
 ## Run it locally
 
 You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/).
@@ -59,6 +61,7 @@ The FastAPI app in [`src/wikigraph/app.py`](src/wikigraph/app.py) serves the API
 | `cloudflare/worker.js` | Cloudflare Worker that serves the static UI and forwards `/api` to the backend on Render. |
 | `supabase/migrations/` | Production database schema. Apply them in order. |
 | `tests/` | `unit`, `integration`, and `e2e` (Playwright) suites. |
+| `docs/` | How the project works inside. |
 
 ## Tests
 
