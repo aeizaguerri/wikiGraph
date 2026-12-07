@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 import socket
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Generator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -16,6 +19,29 @@ from wikigraph.app import STATIC_DIR, create_app
 from wikigraph.runs import InMemoryCrawlRunStore
 
 VIEW_ENTRY = STATIC_DIR / "index.html"
+TRACE_DIR = Path("test-results/playwright")
+CALL_FAILED = pytest.StashKey[bool]()
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep every ``index % total == shard - 1`` test when WIKIGRAPH_E2E_SHARD=shard/total."""
+    shard = os.environ.get("WIKIGRAPH_E2E_SHARD")
+    if not shard:
+        return
+    index, total = (int(part) for part in shard.split("/"))
+    assert 1 <= index <= total, f"invalid WIKIGRAPH_E2E_SHARD={shard}"
+    e2e = sorted((item for item in items if "tests/e2e/" in item.nodeid), key=lambda item: item.nodeid)
+    skipped = {item.nodeid for position, item in enumerate(e2e) if position % total != index - 1}
+    config.hook.pytest_deselected(items=[item for item in items if item.nodeid in skipped])
+    items[:] = [item for item in items if item.nodeid not in skipped]
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, Any, Any]:
+    report = yield
+    if report.when == "call":
+        item.stash[CALL_FAILED] = report.failed
+    return report
 
 
 def console_errors(bucket: list[str]) -> Callable[[Any], None]:
@@ -80,7 +106,18 @@ async def browser_page(
     page = await browser.new_page()
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     page.on("console", console_errors(page_errors))
+    await page.context.tracing.start(screenshots=True, snapshots=True)
     yield page
+    # A test that closed its page also closed the page's context and trace.
+    if not page.is_closed():
+        trace = None
+        if request.node.stash.get(CALL_FAILED, False):
+            # Keep the evidence of a failure: a trace (`playwright show-trace`) and the last frame.
+            TRACE_DIR.mkdir(parents=True, exist_ok=True)
+            name = re.sub(r"[^\w.-]+", "_", request.node.nodeid)
+            await page.screenshot(path=TRACE_DIR / f"{name}.png")
+            trace = TRACE_DIR / f"{name}.zip"
+        await page.context.tracing.stop(path=trace)
     await page.close()
     await browser.close()
     await driver.stop()

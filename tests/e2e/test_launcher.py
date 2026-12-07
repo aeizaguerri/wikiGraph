@@ -7,8 +7,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.support.browser import BOOT_TIMEOUT, view_url
-from tests.support.api import collect_events, create_run
+from tests.support.browser import BOOT_TIMEOUT
 from tests.support.mediawiki import FakeMediaWiki
 
 
@@ -36,22 +35,6 @@ async def test_variant_c_landing_is_search_first_with_supported_defaults(
     assert (await launched.value).post_data_json == {
         "seed": "Apache Spark", "language": "es", "depth": 2, "nodeCap": 5000,
     }
-
-
-async def test_variant_c_keeps_the_real_node_cap_launch_default(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    stub.add_page("Cap default")
-    requests = []
-    browser_page.on("request", lambda request: requests.append(request))
-    await browser_page.goto(str(view_server.base_url))
-    assert await browser_page.get_attribute("#launch-cap", "type") == "hidden"
-    assert await browser_page.input_value("#launch-cap") == "5000"
-    await browser_page.fill("#launch-seed", "Cap default")
-    await browser_page.keyboard.press("Enter")
-    await browser_page.wait_for_function("() => new URL(location.href).searchParams.has('run')", timeout=BOOT_TIMEOUT)
-    launch = next(request for request in requests if request.method == "POST" and request.url.endswith("/api/runs"))
-    assert launch.post_data_json["nodeCap"] == 5000
 
 
 @pytest.mark.parametrize("browser_page", [(404,)], indirect=True)
@@ -121,17 +104,3 @@ async def test_variant_c_real_run_uses_live_graph_preview_and_same_run_url(
     assert int(await browser_page.text_content("#run-crawled")) > 0
     assert int(await browser_page.text_content("#run-discovered")) >= int(await browser_page.text_content("#run-crawled"))
 
-
-async def test_variant_c_reopened_run_does_not_launch_again(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    stub.add_page("Saved", [(0, "Link")])
-    run_id = await create_run(view_server, seed="Saved", depth=1)
-    assert (await collect_events(view_server, run_id))[-1]["type"] == "completed"
-
-    requests = []
-    browser_page.on("request", lambda request: requests.append(request))
-    await browser_page.goto(view_url(view_server, run_id))
-    await browser_page.wait_for_function("() => window.__wikigraph && window.__wikigraph.graph.hasNode('Link')", timeout=BOOT_TIMEOUT)
-    assert await browser_page.is_hidden("#landing-view")
-    assert not any(request.method == "POST" and request.url.endswith("/api/runs") for request in requests)

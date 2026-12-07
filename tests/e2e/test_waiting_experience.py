@@ -13,6 +13,7 @@ import pytest
 from tests.support.browser_diagnostics import GraphClickDiagnostics
 from tests.support.browser import BOOT_TIMEOUT, view_url
 from tests.support.api import collect_events, create_run
+from tests.support.graph import wait_static
 from wikigraph.runs import OVERLOAD_WAITING_EVENT, RunEvent, RunStatus
 
 
@@ -275,10 +276,7 @@ async def test_expanded_graph_keeps_close_clickable_and_traps_keyboard_focus(
     run_id = await create_run(view_server, seed="Focus graph", depth=1)
     await browser_page.set_viewport_size({"width": 1280, "height": 800})
     await browser_page.goto(view_url(view_server, run_id))
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph?.getState() === 'static' && window.__wikigraph.graph.hasNode('Selected article')",
-        timeout=BOOT_TIMEOUT,
-    )
+    await wait_static(browser_page, "window.__wikigraph.graph.hasNode('Selected article')")
     click_state = await browser_page.evaluate("""() => {
           const attrs = window.__wikigraph.graph.getNodeAttributes('Selected article');
           const projected = window.__wikigraph.sigma.graphToViewport({x: attrs.x, y: attrs.y});
@@ -329,6 +327,19 @@ async def test_expanded_graph_keeps_close_clickable_and_traps_keyboard_focus(
     assert await browser_page.evaluate("() => window.__wikigraph.getSelected()") == "Selected article"
     assert await browser_page.get_attribute("#lens-community", "aria-pressed") == "true"
 
+    # A static graph must still repaint when its container resizes. A DOM
+    # click does not move the pointer over the canvas to force a repaint.
+    assert await browser_page.evaluate("() => window.__wikigraph.getState()") == "static"
+    await browser_page.evaluate("""() => {
+      window.redraws = 0;
+      window.__wikigraph.sigma.on('afterRender', () => window.redraws++);
+    }""")
+    for button in ["#graph-expand", "#graph-collapse"]:
+        before = await browser_page.evaluate("() => window.redraws")
+        await browser_page.locator(button).evaluate("button => button.click()")
+        await browser_page.wait_for_timeout(200)
+        assert await browser_page.evaluate("() => window.redraws") > before
+
 
 async def test_active_graph_cannot_expand_until_crawl_completes(
     stub, view_server, browser_page
@@ -367,3 +378,42 @@ async def test_browser_failed_run_is_not_presented_as_a_graph(
     )
     assert await browser_page.is_visible("#run-waiting")
     assert not await browser_page.is_visible("#run-retry")
+
+
+async def test_snapshot_poll_answered_after_completion_does_not_reopen_waiting(
+    stub, view_server, browser_page
+):
+    gate = stub.gate("Late poll")
+    stub.add_page("Late poll", links=[(0, "Final neighbour")])
+    stub.add_page("Final neighbour")
+    run_id = await create_run(view_server, seed="Late poll", depth=1)
+    state_requests = 0
+    poll_held = asyncio.Event()
+    release_poll = asyncio.Event()
+
+    async def hold_first_poll(route: Any) -> None:
+        nonlocal state_requests
+        state_requests += 1
+        if state_requests != 2:
+            await route.continue_()
+            return
+        # Snapshot taken while the run is still running, answered only after
+        # the browser has rendered completion: a slow or reordered response.
+        response = await route.fetch()
+        poll_held.set()
+        await release_poll.wait()
+        await route.fulfill(response=response)
+
+    await browser_page.route(f"**/api/runs/{run_id}", hold_first_poll)
+    await browser_page.goto(view_url(view_server, run_id))
+    await asyncio.wait_for(poll_held.wait(), BOOT_TIMEOUT / 1000)
+    gate.set()
+    await browser_page.wait_for_function(
+        "() => document.getElementById('run-waiting').hidden && window.__wikigraph.graph.hasNode('Final neighbour')",
+        timeout=BOOT_TIMEOUT,
+    )
+    release_poll.set()
+    await browser_page.wait_for_timeout(500)
+    assert await browser_page.is_hidden("#run-waiting")
+    assert await browser_page.text_content("#run-state") == "Requested Graph ready."
+    assert await browser_page.evaluate("() => window.__wikigraph.graph.hasNode('Final neighbour')")
