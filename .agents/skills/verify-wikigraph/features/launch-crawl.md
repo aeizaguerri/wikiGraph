@@ -36,7 +36,7 @@ Preconditions:
 ## Gotchas
 
 - The submit button reads `Build Graph` only on first load. After any attempt it reads `Launch crawl`. Use `#launch-submit`.
-- The node cap has no UI control. UI launches always use 500.
+- The node cap has no UI control. UI launches always use 5000.
 - Completion resets the landing form's seed to empty (`launcher.complete()`). This is intended.
 - Rejections happen before launch admission, so they don't use up the 5-per-minute launch limit. Accepted launches do.
 - With the default User-Agent, depth ≥ 2 can take minutes. Pass `--timeout`.

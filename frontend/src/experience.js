@@ -4,10 +4,10 @@ import forceAtlas2 from "graphology-layout-forceatlas2";
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import ForceSupervisor from "graphology-layout-force/worker";
 import {
-  COMMUNITY_PALETTE,
-  NEUTRAL_COLOR,
   communityColor,
+  legendData,
   levelColor,
+  nodeAppearance,
   nodeSize,
   parseLens,
   wikipediaUrl,
@@ -37,7 +37,6 @@ const DRAG_TRIGGER_PX = 5;
 // else dims to near-invisibility against the #0d1220 canvas.
 const SPOT_EDGE_COLOR = "#8fa4c0";
 const SPOT_EDGE_SIZE = 1;
-const DIM_NODE_COLOR = "#151b2c";
 const DIM_EDGE_COLOR = "#12182a";
 const REHEAT_SETTINGS = {
   attraction: 0.0002,
@@ -111,7 +110,6 @@ export function createExperience(graphPayload, container, options = {}) {
     return lens;
   }
 
-  const DIM_NODE = { color: DIM_NODE_COLOR, highlighted: false, label: null };
   const DIM_EDGE = { color: DIM_EDGE_COLOR, size: 1 };
   const SPOT_EDGE = { color: SPOT_EDGE_COLOR, size: SPOT_EDGE_SIZE };
 
@@ -132,26 +130,12 @@ export function createExperience(graphPayload, container, options = {}) {
   }
 
   // Reducers must exist before Sigma construction: the constructor renders.
-  // The Seed page stays visually distinguishable at any zoom — except while
-  // the spotlight owns the canvas, where it dims like every other bystander.
-  const nodeReducer = (node, data) => {
-    const res = { ...data };
-    // Lens first: it owns the base color at every zoom level.
-    res.color = lens === "level" ? data.levelColor : data.communityColor;
-    if (spotlightNode) {
-      const involved = node === spotlightNode || spotlightNeighbors.has(node);
-      if (!involved) {
-        res.color = DIM_NODE.color;
-        res.highlighted = false;
-        res.label = null;
-      } else if (node === spotlightNode) {
-        res.highlighted = true;
-      }
-    } else if (graph.getNodeAttribute(node, "isSeed")) {
-      res.highlighted = true;
-    }
-    return res;
+  const nodeFocus = (node) => {
+    if (!spotlightNode) return null;
+    if (node === spotlightNode) return "focus";
+    return spotlightNeighbors.has(node) ? "neighbor" : "dimmed";
   };
+  const nodeReducer = (node, data) => nodeAppearance(data, lens, nodeFocus(node));
   const edgeReducer = (edge, data) => {
     const res = { ...data };
     if (spotlightNode) {
@@ -424,56 +408,7 @@ export function createExperience(graphPayload, container, options = {}) {
     getSelected: () => pinnedNode,
     getLens,
     setLens,
-    legendData() {
-      // Shared shape: one entry per distinct encoded value present in the
-      // graph, first-seen color, sorted ascending. The community branch then
-      // folds ids past the 12-hue palette into one gray bucket — a separate
-      // swatch per gray id would map one color to many meanings.
-      const entries = (attr, colorOf, labelOf) => {
-        const values = new Map();
-        for (const node of graph.nodes()) {
-          const value = graph.getNodeAttribute(node, attr);
-          if (!values.has(value)) values.set(value, colorOf(value));
-        }
-        return [...values.entries()]
-          .sort((a, b) => a[0] - b[0])
-          .map(([value, color]) => ({ label: labelOf(value), color }));
-      };
-      if (lens === "level") {
-        return {
-          encoding: "level",
-          title: "Color = level",
-          entries: entries("level", levelColor, (level) => `Level ${level}`),
-        };
-      }
-      const communityEntries = entries(
-        "communityId",
-        communityColor,
-        (communityId) => `Community ${communityId}`,
-      );
-      const paletteEnd = communityEntries.findIndex(
-        (entry) => entry.label === `Community ${COMMUNITY_PALETTE.length}`,
-      );
-      const inPalette = paletteEnd === -1
-        ? communityEntries
-        : communityEntries.slice(0, paletteEnd);
-      const grayIds = paletteEnd === -1
-        ? []
-        : communityEntries.slice(paletteEnd);
-      if (grayIds.length > 0) {
-        inPalette.push({
-          label: grayIds.length === 1
-            ? "Larger communities (gray)"
-            : `Larger communities ×${grayIds.length} (gray)`,
-          color: NEUTRAL_COLOR,
-        });
-      }
-      return {
-        encoding: "community",
-        title: "Color = community",
-        entries: inPalette,
-      };
-    },
+    legendData: () => legendData(lens, graph.mapNodes((_, attrs) => attrs)),
     destroy() {
       releaseTouch();
       clearTimeout(settleTimer);

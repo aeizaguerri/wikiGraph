@@ -51,3 +51,49 @@ export function wikipediaUrl(language, title) {
     title.replaceAll(" ", "_"),
   )}`;
 }
+
+const DIM_NODE_COLOR = "#151b2c";
+
+// Node reducer recipe. `focus` is null without a spotlight, else "focus",
+// "neighbor" or "dimmed". The Seed page stays highlighted unless the
+// spotlight owns the canvas.
+export function nodeAppearance(data, lens, focus) {
+  const res = { ...data, color: lens === "level" ? data.levelColor : data.communityColor };
+  if (focus === "dimmed") {
+    res.color = DIM_NODE_COLOR;
+    res.highlighted = false;
+    res.label = null;
+  } else if (focus === "focus" || (focus === null && data.isSeed)) {
+    res.highlighted = true;
+  }
+  return res;
+}
+
+// One entry per distinct encoded value, sorted ascending. Community ids past
+// the 12-hue palette fold into one gray bucket: a swatch per gray id would
+// map one color to many meanings.
+export function legendData(lens, nodes) {
+  const entries = (attr, colorOf, labelOf) =>
+    [...new Set(nodes.map((node) => node[attr]))]
+      .sort((a, b) => a - b)
+      .map((value) => ({ value, label: labelOf(value), color: colorOf(value) }));
+  if (lens === "level") {
+    return {
+      encoding: "level",
+      title: "Color = level",
+      entries: entries("level", levelColor, (level) => `Level ${level}`)
+        .map(({ label, color }) => ({ label, color })),
+    };
+  }
+  const all = entries("communityId", communityColor, (id) => `Community ${id}`);
+  const inPalette = all.filter((entry) => entry.value < COMMUNITY_PALETTE.length);
+  const grayCount = all.length - inPalette.length;
+  const shown = inPalette.map(({ label, color }) => ({ label, color }));
+  if (grayCount > 0) {
+    shown.push({
+      label: grayCount === 1 ? "Larger communities (gray)" : `Larger communities ×${grayCount} (gray)`,
+      color: NEUTRAL_COLOR,
+    });
+  }
+  return { encoding: "community", title: "Color = community", entries: shown };
+}

@@ -7,26 +7,8 @@ from typing import Any
 import httpx
 
 from tests.support.browser import BOOT_TIMEOUT, view_url
-from tests.support.api import collect_events, create_run
+from tests.support.api import create_run
 from tests.support.mediawiki import FakeMediaWiki
-
-
-async def test_capped_graph_keeps_truncation_visible(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
-) -> None:
-    stub.add_page("Seed", [(0, "A"), (0, "B"), (0, "C")])
-    for title in ("A", "B", "C"):
-        stub.add_page(title)
-    run_id = await create_run(view_server, seed="Seed", node_cap=2)
-    events = await collect_events(view_server, run_id)
-    assert events[-1] == {"type": "completed", "data": {"truncated": True}}
-
-    await browser_page.goto(view_url(view_server, run_id))
-    await browser_page.wait_for_function("() => window.__wikigraph", timeout=BOOT_TIMEOUT)
-
-    truncation = browser_page.locator("#truncation")
-    await truncation.wait_for(state="visible")
-    assert "node cap" in (await truncation.text_content()).lower()
 
 
 async def test_capped_graph_chrome_does_not_collide_and_legend_is_expanded_only(
@@ -48,6 +30,7 @@ async def test_capped_graph_chrome_does_not_collide_and_legend_is_expanded_only(
             "() => ['settling', 're-heating', 'static'].includes(window.__wikigraph?.getState())",
             timeout=BOOT_TIMEOUT,
         )
+        assert "node cap" in (await browser_page.text_content("#truncation")).lower()
 
         for lens_id in ("lens-community", "lens-level"):
             if lens_id == "lens-level":

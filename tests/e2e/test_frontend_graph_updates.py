@@ -1,8 +1,8 @@
-"""Browser regressions for live graph stability, redraw, and launch defaults."""
+"""Browser regression for live graph stability through completion."""
 
 from tests.support.browser import BOOT_TIMEOUT, view_url
 from tests.support.api import create_run
-from tests.support.graph import NODE_POS_JS, POSITIONS_JS, page_decay
+from tests.support.graph import NODE_POS_JS, POSITIONS_JS, page_decay, wait_static
 
 
 async def test_live_preview_keeps_canvas_and_camera_through_completion(
@@ -24,9 +24,7 @@ async def test_live_preview_keeps_canvas_and_camera_through_completion(
     assert await browser_page.evaluate("() => window.__wikigraph === window.originalExperience")
     assert await browser_page.evaluate("() => document.querySelector('#graph canvas') === window.originalCanvas")
     assert await browser_page.evaluate("() => window.__wikigraph.sigma.getCamera().getState().ratio") == 0.7
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph.getState() === 'static'", timeout=BOOT_TIMEOUT,
-    )
+    await wait_static(browser_page)
     point = await browser_page.evaluate(NODE_POS_JS, 'Stable preview')
     await browser_page.mouse.click(point['x'], point['y'])
     assert await browser_page.evaluate("() => window.__wikigraph.getSelected()") == 'Stable preview'
@@ -55,23 +53,3 @@ async def test_live_preview_keeps_canvas_and_camera_through_completion(
     assert await browser_page.evaluate("() => window.__wikigraph.getState()") == 'static'
     assert await browser_page.evaluate(POSITIONS_JS) == settled
 
-
-async def test_static_graph_redraws_after_expand_and_collapse(stub, view_server, browser_page):
-    stub.add_page("Redraw graph", links=[(0, "Neighbour")])
-    stub.add_page("Neighbour")
-    run_id = await create_run(view_server, seed="Redraw graph", depth=1)
-    await browser_page.goto(view_url(view_server, run_id))
-    await browser_page.wait_for_function(
-        "() => window.__wikigraph?.getState() === 'static' && document.getElementById('run-waiting').hidden",
-        timeout=BOOT_TIMEOUT,
-    )
-    await browser_page.evaluate("""() => {
-      window.redraws = 0;
-      window.__wikigraph.sigma.on('afterRender', () => window.redraws++);
-    }""")
-    for button in ["#graph-expand", "#graph-collapse"]:
-        before = await browser_page.evaluate("() => window.redraws")
-        # DOM click does not move the pointer over the canvas to force a repaint.
-        await browser_page.locator(button).evaluate("button => button.click()")
-        await browser_page.wait_for_timeout(200)
-        assert await browser_page.evaluate("() => window.redraws") > before

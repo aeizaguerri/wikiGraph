@@ -19,7 +19,7 @@ from wikigraph.governor import DEFAULT_GOVERNOR, GlobalWikimediaGovernor
 from wikigraph.titles import clean_title
 from wikigraph.response_cache import InMemoryResponseCache, ResponseCache
 
-DEFAULT_NODE_CAP = 500
+DEFAULT_NODE_CAP = 5000
 RECENT_FEED_SIZE = 10
 ARTICLE_NAMESPACE = 0
 

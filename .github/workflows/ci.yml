@@ -14,26 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: Checks and frontend artifact
+  frontend:
+    name: Frontend tests and artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.9.25"
-
-      - name: Install locked Python dependencies
-        run: uv sync --frozen --all-groups
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -51,40 +38,123 @@ jobs:
       - name: Build frontend
         run: npm --prefix frontend run build
 
-      - name: Run Python unit tests
-        run: uv run pytest tests/unit
-
-      - name: Run Python integration tests
-        run: uv run pytest tests/integration
-
-      - name: Install Chromium for browser tests
-        run: uv run playwright install --with-deps chromium
-
-      - name: Run Python end-to-end tests
-        run: uv run pytest tests/e2e
-        env:
-          WIKIGRAPH_GRAPH_CLICK_DIAGNOSTICS: "1"
-
-      - name: Run mypy
-        run: uv run mypy src
-
       - name: Run Cloudflare Worker tests
         run: node --test cloudflare/worker.test.js
 
-      - name: Upload graph click diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: graph-click-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/graph-click/
-          if-no-files-found: ignore
-          retention-days: 7
-
+      # The deploy workflow ships this exact artifact, and only from a run whose
+      # every job succeeded, so the end-to-end jobs below test these bytes.
       - name: Upload tested frontend static artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: frontend-${{ github.sha }}
           path: src/wikigraph/static/
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
+
+  python:
+    name: Python tests and mypy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.25"
+          enable-cache: true
+
+      - name: Install locked Python dependencies
+        run: uv sync --frozen --all-groups
+
+      - name: Run mypy
+        run: uv run mypy src
+
+      - name: Run Python unit tests
+        run: uv run pytest tests/unit
+
+      - name: Run Python integration tests
+        run: uv run pytest tests/integration
+
+  e2e:
+    name: Python end-to-end tests (${{ matrix.shard }}/4)
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.25"
+          enable-cache: true
+
+      - name: Install locked Python dependencies
+        run: uv sync --frozen --all-groups
+
+      - name: Download tested frontend static artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-${{ github.sha }}
+          path: src/wikigraph/static
+
+      - name: Resolve Playwright version
+        id: playwright
+        run: echo "version=$(uv run python -c 'from importlib.metadata import version; print(version("playwright"))')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+
+      - name: Install Chromium for browser tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: uv run playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: uv run playwright install-deps chromium
+
+      - name: Run Python end-to-end tests
+        run: uv run pytest tests/e2e
+        env:
+          WIKIGRAPH_E2E_SHARD: ${{ matrix.shard }}/4
+          WIKIGRAPH_GRAPH_CLICK_DIAGNOSTICS: "1"
+
+      - name: Upload graph click diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graph-click-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-shard${{ matrix.shard }}
+          path: test-results/graph-click/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Playwright traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces-${{ github.run_id }}-${{ github.run_attempt }}-shard${{ matrix.shard }}
+          path: test-results/playwright/
+          if-no-files-found: ignore
+          retention-days: 7

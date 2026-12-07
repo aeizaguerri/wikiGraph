@@ -30,6 +30,6 @@ credentials.json
 node_modules/
 dist/
 build/
-/test-results/graph-click/
+/test-results/
 .wrangler/
 *.log

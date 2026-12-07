@@ -120,5 +120,5 @@ $W list                      # instances this harness knows about
 
 - **The committed bundle is what gets served.** `src/wikigraph/static/` is tracked build output. `--build` rewrites those tracked, hash-named files, so you get a git diff. Commit it only if the change is meant to ship a new bundle, and otherwise `git checkout -- src/wikigraph/static`.
 - Real Wikipedia changes over time, so node counts vary between runs. Assert relationships (UI = API, no dangling edges, a single seed), not fixed numbers. On 2026-12-06, `Apache Spark` (es) at depth 1 gave 46 nodes and 1 crawled article.
-- The UI has no node-cap control (`#launch-cap` is hidden, always 500). To test the cap, use the API: `POST /api/runs` with a `nodeCap`.
+- The UI has no node-cap control (`#launch-cap` is hidden, always 5000). To test the cap, use the API: `POST /api/runs` with a `nodeCap`.
 - Depth 2–3 from the UI with the default User-Agent can take minutes. Raise `--timeout` (seconds) or set `WIKIGRAPH_USER_AGENT`.
