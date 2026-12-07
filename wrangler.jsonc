@@ -3,7 +3,7 @@
   "name": "wikigraph",
   "main": "./cloudflare/worker.js",
   "compatibility_date": "2025-07-01",
-  "workers_dev": true,
+  "workers_dev": false,
   "preview_urls": true,
   "assets": {
     "directory": "./src/wikigraph/static",
