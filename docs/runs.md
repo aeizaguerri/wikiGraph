@@ -76,7 +76,7 @@ A retry keeps the attempt quota and the attempts already used. Raising `WIKIGRAP
 
 ```sh
 curl --fail-with-body -X POST \
-	"https://wikigraph.onrender.com/api/operator/runs/${RUN_ID}/cancel" \
+	"https://wikigraph-fra.onrender.com/api/operator/runs/${RUN_ID}/cancel" \
 	-H "Authorization: Bearer ${WIKIGRAPH_OPERATOR_CANCEL_TOKEN}"
 ```
 

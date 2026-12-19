@@ -31,7 +31,7 @@ test("API requests preserve method, query, body, status and safe headers", async
         body: '{"seed":"Graph"}',
       }), { ASSETS: unavailableAssets });
 
-      assert.equal(captured.url, `https://wikigraph.onrender.com${path}`);
+      assert.equal(captured.url, `https://wikigraph-fra.onrender.com${path}`);
       assert.equal(captured.init.method, "POST");
       assert.equal(captured.init.redirect, "manual");
       assert.equal(captured.init.headers.get("authorization"), "Bearer browser-token");
@@ -51,7 +51,7 @@ test("GET and HEAD reach the API without a request body", async (t) => {
   for (const method of ["GET", "HEAD"]) {
     await t.test(method, async (t) => {
       t.mock.method(globalThis, "fetch", async (url, init) => {
-        assert.equal(String(url), "https://wikigraph.onrender.com/api/runs/abc");
+        assert.equal(String(url), "https://wikigraph-fra.onrender.com/api/runs/abc");
         assert.equal(init.method, method);
         assert.ok(init.body == null);
         return new Response(null, { status: 204 });

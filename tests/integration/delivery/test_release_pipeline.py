@@ -462,9 +462,9 @@ def test_render_polling_requires_exact_commit_and_live_or_known_status() -> None
 
 
 def test_readiness_is_checked_only_at_fixed_render_origin() -> None:
-    check_readiness("https://wikigraph.onrender.com/readyz", lambda _: 200)
+    check_readiness("https://wikigraph-fra.onrender.com/readyz", lambda _: 200)
     for status in (404, 503):
         with pytest.raises(ReleaseError):
-            check_readiness("https://wikigraph.onrender.com/readyz", lambda _: status)
+            check_readiness("https://wikigraph-fra.onrender.com/readyz", lambda _: status)
     with pytest.raises(ReleaseError):
         check_readiness("https://attacker.example/readyz", lambda _: 200)

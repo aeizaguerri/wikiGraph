@@ -1,6 +1,7 @@
 services:
   - type: web
-    name: wikiGraph
+    name: wikigraph-fra
+    region: frankfurt
     runtime: python
     plan: free
     autoDeployTrigger: 'off'
