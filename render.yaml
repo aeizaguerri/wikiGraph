@@ -1,12 +1,15 @@
 services:
   - type: web
-    name: wikigraph-api
+    name: wikiGraph
     runtime: python
-    plan: starter
+    plan: free
     autoDeployTrigger: 'off'
     buildCommand: pip install uv && uv sync --frozen --no-dev
-    startCommand: uv run uvicorn wikigraph.app:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /readyz
+    startCommand: uv run --no-dev uvicorn wikigraph.app:app --host 0.0.0.0 --port $PORT
+    # Liveness only. /readyz waits on Supabase through the thread pool, so a
+    # busy instance can miss Render's 5 s budget and get restarted mid-crawl.
+    # The deploy workflow still gates on /readyz.
+    healthCheckPath: /healthz
     envVars:
       - key: WIKIGRAPH_ENV
         value: production

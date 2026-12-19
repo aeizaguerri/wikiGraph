@@ -63,7 +63,7 @@ Preflight uses only the built-in `GITHUB_TOKEN`, with read access.
 | Name | Kind | Contents |
 |---|---|---|
 | `RENDER_API_KEY` | Secret | Render API key. |
-| `RENDER_SERVICE_ID` | Variable | ID of the `wikigraph-api` service. |
+| `RENDER_SERVICE_ID` | Variable | ID of the `wikiGraph` service. |
 | `CLOUDFLARE_API_TOKEN` | Secret | Token that can deploy this Worker and upload its assets, and nothing else. |
 | `CLOUDFLARE_ACCOUNT_ID` | Variable | The Cloudflare account to deploy to. |
 
