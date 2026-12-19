@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 GITHUB_API = "https://api.github.com"
 RENDER_API = "https://api.render.com/v1"
-RENDER_ORIGIN = "https://wikigraph.onrender.com"
+RENDER_ORIGIN = "https://wikigraph-fra.onrender.com"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 PENDING_STATUSES = {
     "created", "queued", "build_in_progress", "update_in_progress",
@@ -264,7 +264,7 @@ def poll_render_deploy(api: Any, service_id: str, deploy_id: str, sha: str, *, m
 
 def check_readiness(url: str, get_status: Callable[[str], int] | None = None) -> None:
     parsed = urlparse(url)
-    _require(parsed.scheme == "https" and parsed.netloc == "wikigraph.onrender.com" and parsed.path == "/readyz" and not parsed.query and not parsed.fragment, "Readiness URL is not the fixed trusted Render origin")
+    _require(parsed.scheme == "https" and parsed.netloc == "wikigraph-fra.onrender.com" and parsed.path == "/readyz" and not parsed.query and not parsed.fragment, "Readiness URL is not the fixed trusted Render origin")
     if get_status is None:
         def get_status(target: str) -> int:
             try:

@@ -1,4 +1,4 @@
-const RENDER_ORIGIN = "https://wikigraph.onrender.com";
+const RENDER_ORIGIN = "https://wikigraph-fra.onrender.com";
 
 function isApiRequest(pathname) {
   return pathname === "/api" || pathname.startsWith("/api/");

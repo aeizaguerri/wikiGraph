@@ -55,7 +55,7 @@ Preflight uses only the built-in `GITHUB_TOKEN`, with read access.
 1. It checks that the Render service builds this repository from `main`, with automatic deploys off.
 2. It asks Render to deploy that exact commit, keeping the build cache. If Render's answer is unclear, the workflow stops and does not try again, so you never get two deploys.
 3. It polls Render every 10 seconds, for at most 10 minutes, until the deploy is `live`.
-4. It checks that `https://wikigraph.onrender.com/readyz` returns 200. That endpoint checks the database connection, and starts no crawl.
+4. It checks that `https://wikigraph-fra.onrender.com/readyz` returns 200. That endpoint checks the database connection, and starts no crawl.
 5. It deploys the artifact and `cloudflare/worker.js` with `wrangler@4.148.0`.
 
 ### Settings in the `production` environment
@@ -63,11 +63,13 @@ Preflight uses only the built-in `GITHUB_TOKEN`, with read access.
 | Name | Kind | Contents |
 |---|---|---|
 | `RENDER_API_KEY` | Secret | Render API key. |
-| `RENDER_SERVICE_ID` | Variable | ID of the `wikiGraph` service. |
+| `RENDER_SERVICE_ID` | Variable | ID of the `wikigraph-fra` service. |
 | `CLOUDFLARE_API_TOKEN` | Secret | Token that can deploy this Worker and upload its assets, and nothing else. |
 | `CLOUDFLARE_ACCOUNT_ID` | Variable | The Cloudflare account to deploy to. |
 
 ### Settings in Render
+
+The service runs in Render's `frankfurt` region, next to the Supabase project in `eu-west-1`. A crawl makes several Supabase calls for every Wikimedia page, one after another, so the distance between the two sets the crawl time. From `oregon`, a depth-2 crawl took about 60 s. From `frankfurt` it takes about 30 s. Render cannot change the region of an existing service, so moving it means creating a new service.
 
 [`render.yaml`](../render.yaml) lists every setting. Enter the ones marked `sync: false` in the Render dashboard. They never go in the repository.
 
