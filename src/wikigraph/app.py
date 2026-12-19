@@ -33,6 +33,7 @@ from wikigraph.runs import (
     CrawlRunHandle,
     CrawlRunStore,
     InMemoryCrawlRunStore,
+    RunCheckpointSnapshot,
     RunCompletedGraphSnapshot,
     RunCommunitySnapshot,
     RunGraphSnapshot,
@@ -340,6 +341,10 @@ def create_app(
             await governor.shutdown()
 
     app = FastAPI(title="wikiGraph", lifespan=lifespan)
+    # Reading and encoding a Graph costs tens of milliseconds of CPU at the node
+    # cap. One at a time, so a burst of viewers queues here instead of starving
+    # the loop and the default thread pool that health checks and persistence use.
+    graph_slot = asyncio.Semaphore(1)
 
     @app.get("/healthz")
     async def healthcheck() -> dict[str, str]:
@@ -534,44 +539,33 @@ def create_app(
         return _state_out(state)
 
     @app.get("/api/runs/{run_id}/preview", response_model=PreviewOut)
-    async def run_preview(run_id: str) -> PreviewOut:
-        try:
-            preview = await store.get_preview(run_id)
-        except PersistenceError as exc:
-            logger.exception("Crawl run preview lookup failed")
-            raise _error(503, "persistence_unavailable", "Crawl persistence is unavailable. Try again later.") from exc
-        if preview is None:
-            raise _error(404, "unknown_run", "No crawl run with that identifier.")
-        state = preview.state
-        if state.status is RunStatus.EXPIRED:
-            raise _error(
-                410,
-                "run_expired",
-                "This crawl run has expired and its detailed state was removed.",
-            )
-        if preview.graph is not None and preview.communities is not None:
-            graph = _snapshot_graph_out(state, preview.graph, preview.communities)
-            return PreviewOut(**graph.model_dump(), complete=True)
-        checkpoint = preview.checkpoint
-        if checkpoint is None:
-            raise _error(409, "preview_unavailable", "No committed preview is available yet.")
-        return PreviewOut(
-            run_id=state.id,
-            seed=state.request.seed,
-            language=state.request.language,
-            depth=state.request.depth,
-            truncated=checkpoint.truncated,
-            nodes=[GraphNodeOut(title=node.title, level=node.level, is_seed=node.is_seed, community_id=0) for node in checkpoint.nodes],
-            edges=[GraphEdgeOut(source=edge.source, target=edge.target) for edge in checkpoint.edges],
-            crawled=checkpoint.crawled,
-            discovered=len(checkpoint.nodes),
-            community_count=1,
-            modularity=0.0,
-            complete=False,
-        )
+    async def run_preview(run_id: str) -> Response:
+        async with graph_slot:
+            try:
+                preview = await store.get_preview(run_id)
+            except PersistenceError as exc:
+                logger.exception("Crawl run preview lookup failed")
+                raise _error(503, "persistence_unavailable", "Crawl persistence is unavailable. Try again later.") from exc
+            if preview is None:
+                raise _error(404, "unknown_run", "No crawl run with that identifier.")
+            state = preview.state
+            if state.status is RunStatus.EXPIRED:
+                raise _error(
+                    410,
+                    "run_expired",
+                    "This crawl run has expired and its detailed state was removed.",
+                )
+            if preview.graph is not None and preview.communities is not None:
+                return await _graph_response(
+                    state, preview.graph, preview.communities, complete=True
+                )
+            checkpoint = preview.checkpoint
+            if checkpoint is None:
+                raise _error(409, "preview_unavailable", "No committed preview is available yet.")
+            return await _graph_response(state, checkpoint, None, complete=False)
 
-    @app.get("/api/runs/{run_id}/graph")
-    async def run_graph(run_id: str) -> GraphOut:
+    @app.get("/api/runs/{run_id}/graph", response_model=GraphOut)
+    async def run_graph(run_id: str) -> Response:
         try:
             state = await store.get_state(run_id)
             if state is None:
@@ -584,17 +578,18 @@ def create_app(
                         raise _error(404, "unknown_run", "No crawl run with that identifier.")
                 if state.status is not RunStatus.COMPLETED:
                     _raise_graph_status(state)
-                graph = await store.get_graph(run_id)
-                if graph is None:
-                    raise _error(404, "unknown_run", "No crawl run with that identifier.")
-                state = graph.state
-                if state.status is RunStatus.RUNNING:
-                    continue
-                if state.status is not RunStatus.COMPLETED:
-                    _raise_graph_status(state)
-                if graph.graph is None or graph.communities is None:
-                    _raise_graph_status(state)
-                return _snapshot_graph_out(state, graph.graph, graph.communities)
+                async with graph_slot:
+                    graph = await store.get_graph(run_id)
+                    if graph is None:
+                        raise _error(404, "unknown_run", "No crawl run with that identifier.")
+                    state = graph.state
+                    if state.status is RunStatus.RUNNING:
+                        continue
+                    if state.status is not RunStatus.COMPLETED:
+                        _raise_graph_status(state)
+                    if graph.graph is None or graph.communities is None:
+                        _raise_graph_status(state)
+                    return await _graph_response(state, graph.graph, graph.communities)
         except PersistenceError as exc:
             logger.exception("Crawl run graph retrieval failed")
             raise _error(503, "persistence_unavailable", "Crawl persistence is unavailable. Try again later.") from exc
@@ -621,33 +616,54 @@ def _state_out(state: RunStateSnapshot) -> RunStateOut:
     )
 
 
-def _snapshot_graph_out(
+async def _graph_response(
     state: RunStateSnapshot,
-    graph: RunGraphSnapshot,
-    communities: RunCommunitySnapshot,
-) -> GraphOut:
-    community_ids = dict(communities.ids)
-    return GraphOut(
-        run_id=state.id,
-        seed=state.request.seed,
-        language=state.request.language,
-        depth=state.request.depth,
-        truncated=graph.truncated,
-        nodes=[
-            GraphNodeOut(
-                title=node.title,
-                level=node.level,
-                is_seed=node.is_seed,
-                community_id=community_ids[node.title],
-            )
+    graph: RunGraphSnapshot | RunCheckpointSnapshot,
+    communities: RunCommunitySnapshot | None,
+    *,
+    complete: bool | None = None,
+) -> Response:
+    """Encode a Graph off the event loop, in the GraphOut/PreviewOut shape.
+
+    At the node cap a Graph is megabytes of JSON. Building it on the loop
+    starves every other request on a small instance, health checks included.
+    """
+    body = await asyncio.to_thread(_graph_json, state, graph, communities, complete)
+    return Response(body, media_type="application/json")
+
+
+def _graph_json(
+    state: RunStateSnapshot,
+    graph: RunGraphSnapshot | RunCheckpointSnapshot,
+    communities: RunCommunitySnapshot | None,
+    complete: bool | None,
+) -> bytes:
+    # A live preview has no communities yet: every node is in community 0.
+    community_ids = dict(communities.ids) if communities is not None else None
+    payload: dict[str, Any] = {
+        "runId": state.id,
+        "seed": state.request.seed,
+        "language": state.request.language,
+        "depth": state.request.depth,
+        "truncated": graph.truncated,
+        "nodes": [
+            {
+                "title": node.title,
+                "level": node.level,
+                "isSeed": node.is_seed,
+                "communityId": community_ids[node.title] if community_ids is not None else 0,
+            }
             for node in graph.nodes
         ],
-        edges=[GraphEdgeOut(source=edge.source, target=edge.target) for edge in graph.edges],
-        crawled=graph.crawled,
-        discovered=graph.discovered,
-        community_count=communities.count,
-        modularity=communities.modularity,
-    )
+        "edges": [{"source": edge.source, "target": edge.target} for edge in graph.edges],
+        "crawled": graph.crawled,
+        "discovered": graph.discovered if isinstance(graph, RunGraphSnapshot) else len(graph.nodes),
+        "communityCount": communities.count if communities is not None else 1,
+        "modularity": communities.modularity if communities is not None else 0.0,
+    }
+    if complete is not None:
+        payload["complete"] = complete
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def _run_poll_interval(store: CrawlRunStore) -> float:

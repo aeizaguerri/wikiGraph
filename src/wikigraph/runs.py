@@ -1001,12 +1001,12 @@ class SupabaseCrawlRunStore:
         self._fence_local_worker(state)
         if state.status is RunStatus.EXPIRED:
             return RunPreviewSnapshot(state, None, None, None)
+        # Snapshots are megabytes at the node cap; decode them off the loop.
         if state.status is RunStatus.COMPLETED:
-            graph, communities = _graph_snapshot_from_json(row["graph"])
+            graph, communities = await asyncio.to_thread(_graph_snapshot_from_json, row["graph"])
             return RunPreviewSnapshot(state, None, graph, communities)
-        return RunPreviewSnapshot(
-            state, _checkpoint_snapshot_from_json(row["checkpoint"]), None, None
-        )
+        checkpoint = await asyncio.to_thread(_checkpoint_snapshot_from_json, row["checkpoint"])
+        return RunPreviewSnapshot(state, checkpoint, None, None)
 
     async def get_graph(self, run_id: str) -> RunCompletedGraphSnapshot | None:
         row = await self._read_snapshot_row(run_id, "graph")
@@ -1016,7 +1016,7 @@ class SupabaseCrawlRunStore:
         self._fence_local_worker(state)
         if state.status is not RunStatus.COMPLETED:
             return RunCompletedGraphSnapshot(state, None, None)
-        graph, communities = _graph_snapshot_from_json(row["graph"])
+        graph, communities = await asyncio.to_thread(_graph_snapshot_from_json, row["graph"])
         return RunCompletedGraphSnapshot(state, graph, communities)
 
     async def _read_snapshot_row(self, run_id: str, view: str) -> dict[str, Any] | None:
@@ -1028,7 +1028,7 @@ class SupabaseCrawlRunStore:
                 json={"p_run_id": run_id, "p_view": view},
             )
             response.raise_for_status()
-            body = response.json()
+            body = await asyncio.to_thread(response.json)
         except (httpx.HTTPError, OSError, ValueError) as exc:
             raise PersistenceError("Supabase persistence operation failed.") from exc
         if not isinstance(body, list) or len(body) > 1:
