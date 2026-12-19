@@ -30,7 +30,7 @@ flowchart LR
 | Service | Role | Configured in |
 |---|---|---|
 | Cloudflare Workers | Serves the built frontend. Forwards every `/api` request to Render and streams the response back, so Server-Sent Events stay incremental. It does no authentication. | [`wrangler.jsonc`](../wrangler.jsonc), [`cloudflare/worker.js`](../cloudflare/worker.js) |
-| Render | Runs the FastAPI app with Uvicorn. Health check is `/readyz`. Automatic deploys are off. | [`render.yaml`](../render.yaml) |
+| Render | Runs the FastAPI app with Uvicorn on the free plan. Health check is `/healthz`. Automatic deploys are off. | [`render.yaml`](../render.yaml) |
 | Supabase | PostgreSQL, reached only through PostgREST with the service-role key. It stores runs, launch limits, the shared Wikimedia rate budget, and the response cache. | [`supabase/migrations/`](../supabase/migrations/) |
 | Wikipedia | Source of links and redirects. The app calls the MediaWiki Action API of the chosen edition. | [`src/wikigraph/mediawiki.py`](../src/wikigraph/mediawiki.py) |
 | GitHub Actions | Runs CI on every pull request and push to `main`. Runs the manual production deploy. | [`.github/workflows/`](../.github/workflows/) |
