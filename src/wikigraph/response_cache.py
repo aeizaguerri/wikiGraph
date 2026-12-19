@@ -123,14 +123,14 @@ class SupabaseResponseCache:
             prefix = f"{prefix}/{self._rest_path}"
         return f"{prefix}/{self.table}"
 
-    def _headers(self, *, representation: bool = False) -> dict[str, str]:
+    def _headers(self, *, upsert: bool = False) -> dict[str, str]:
         headers = {
             "apikey": self._key,
             "Authorization": f"Bearer {self._key}",
             "Content-Type": "application/json",
         }
-        if representation:
-            headers["Prefer"] = "resolution=merge-duplicates,return=representation"
+        if upsert:
+            headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
         return headers
 
     @staticmethod
@@ -229,7 +229,7 @@ class SupabaseResponseCache:
             self._request(
                 "post",
                 key,
-                headers=self._headers(representation=True),
+                headers=self._headers(upsert=True),
                 params={"on_conflict": "cache_key"},
                 json=self._row(key, response),
             )

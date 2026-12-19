@@ -99,6 +99,8 @@ class MediaWikiClient:
         self._clock = clock or SystemClock()
         self._jitter = jitter or (lambda value: value * random.uniform(0.5, 1.5))
         self._wall_clock = wall_clock
+        self._unwritten: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+        self._cache_writes: set[asyncio.Task[None]] = set()
         self._http = httpx.AsyncClient(
             base_url=f"https://{language}.wikipedia.org",
             headers={"User-Agent": configured_user_agent()},
@@ -326,10 +328,12 @@ class MediaWikiClient:
     async def _cached_get(
         self, params: dict[str, str], key: ResponseCacheKey
     ) -> dict[str, Any]:
-        if isinstance(self._cache, SupabaseResponseCache):
-            cached = await asyncio.to_thread(self._cache.get, key)
-        else:
-            cached = self._cache.get(key)
+        cached = self._unwritten.get(key.identity())
+        if cached is None:
+            if isinstance(self._cache, SupabaseResponseCache):
+                cached = await asyncio.to_thread(self._cache.get, key)
+            else:
+                cached = self._cache.get(key)
         emit(
             "upstream_cache_lookup",
             owner=self._owner,
@@ -343,13 +347,31 @@ class MediaWikiClient:
         body, had_overload = await self._get(params)
         if not had_overload:
             if isinstance(self._cache, SupabaseResponseCache):
-                await asyncio.to_thread(self._cache.put, key, body)
+                self._unwritten[key.identity()] = body
+                task = asyncio.create_task(self._write(self._cache, key, body))
+                self._cache_writes.add(task)
+                task.add_done_callback(self._cache_writes.discard)
             else:
                 self._cache.put(key, body)
         return body
 
+    async def _write(
+        self, cache: SupabaseResponseCache, key: ResponseCacheKey, body: dict[str, Any]
+    ) -> None:
+        try:
+            await asyncio.to_thread(cache.put, key, body)
+        finally:
+            self._unwritten.pop(key.identity(), None)
+
     async def aclose(self) -> None:
-        await self._http.aclose()
+        try:
+            for result in await asyncio.gather(
+                *self._cache_writes, return_exceptions=True
+            ):
+                if isinstance(result, Exception):
+                    raise result
+        finally:
+            await self._http.aclose()
 
 
 def _resolution_facts(
