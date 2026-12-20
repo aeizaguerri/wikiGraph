@@ -394,16 +394,32 @@ async def wait_graph(page: Any, timeout_ms: int) -> None:
 
 async def j_launch(page: Any, j: Journey, args: argparse.Namespace) -> None:
     await page.goto(j.url + "/")
-    await page.get_by_role("form", name="Launch a new crawl run").wait_for()
+    await page.get_by_role("form", name="Create a graph").wait_for()
     await j.capture(page, "landing")
-    await page.get_by_label("Article or Wikipedia URL").fill(args.seed)
-    await page.locator(f'#launch-depth [data-depth="{args.depth}"]').click()
-    await page.locator(f'#launch-edition [data-language="{args.language}"]').click()
-    j.check("depth chip pressed", await page.locator(f'#launch-depth [data-depth="{args.depth}"]').get_attribute("aria-pressed") == "true")
-    j.check("edition chip pressed", await page.locator(f'#launch-edition [data-language="{args.language}"]').get_attribute("aria-pressed") == "true")
+    await page.get_by_label("Wikipedia article").fill(args.seed)
+    # The edition comes from a pasted link or the browser language (the
+    # context locale follows --language). Depth sits under the preview.
+    await page.wait_for_function(
+        "() => ['ready', 'suggestions', 'not-found', 'network-error'].includes(document.getElementById('landing-view').dataset.state)",
+        timeout=30_000)
+    if await page.get_attribute("#landing-view", "data-state") == "suggestions":
+        # Pick the first suggestion of the wanted edition, as a reader would:
+        # the open list covers the button.
+        edition = "Español" if args.language == "es" else "English"
+        await page.locator("#launch-suggestions [role=option]").filter(has_text=edition).first.click()
+        await page.wait_for_function(
+            "() => ['ready', 'not-found', 'network-error'].includes(document.getElementById('landing-view').dataset.state)",
+            timeout=30_000)
+    if await page.locator("#launch-depth").is_visible():
+        await page.locator("#launch-depth label").filter(has_text=str(args.depth)).click()
+    j.check("depth control set", await page.locator(f'#launch-depth input[value="{args.depth}"]').is_checked())
+    await j.capture(page, "preview")
     async with page.expect_response(lambda r: r.url.endswith("/api/runs") and r.request.method == "POST") as created:
-        await page.get_by_role("button", name="Build Graph").click()
+        await page.locator("#launch-submit").click()
     response = await created.value
+    j.check("POST carries depth and edition",
+            (response.request.post_data_json["depth"], response.request.post_data_json["language"]) == (args.depth, args.language),
+            response.request.post_data_json)
     body = await response.json()
     j.check("POST /api/runs -> 201", response.status == 201, body)
     run_id = body.get("runId", "")
@@ -525,18 +541,23 @@ async def j_expand(page: Any, j: Journey, args: argparse.Namespace) -> None:
 
 async def j_launch_errors(page: Any, j: Journey, args: argparse.Namespace) -> None:
     await page.goto(j.url + "/")
-    seed = page.get_by_label("Article or Wikipedia URL")
-    # The submit label is "Build Graph" on first load but becomes "Launch crawl"
-    # after any launch attempt; the id is the stable handle.
+    seed = page.get_by_label("Wikipedia article")
     submit = page.locator("#launch-submit")
+    # Not an es/en article link: blocked in the browser, nothing is posted.
+    posts: list[Any] = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    await seed.fill("https://fr.wikipedia.org/wiki/Paris")
+    await submit.click()
+    message = await page.locator("#launch-message").inner_text()
+    j.check("invalid-url: inline message", "Not a Wikipedia article link" in message, message)
+    j.check("invalid-url: nothing posted", posts == [], posts)
+    await j.capture(page, "invalid-url")
     cases = [
-        ("missing-article", "Zzqxv nonexistent article 8841", "es"),
-        ("edition-mismatch", "https://en.wikipedia.org/wiki/Apache_Spark", "es"),
-        ("non-article", "Wikipedia:Portada", "es"),
+        ("missing-article", "Zzqxv nonexistent article 8841"),
+        ("non-article", "Wikipedia:Portada"),
     ]
-    for label, value, language in cases:
+    for label, value in cases:
         await seed.fill(value)
-        await page.locator(f'#launch-edition [data-language="{language}"]').click()
         async with page.expect_response(lambda r: r.url.endswith("/api/runs")) as created:
             await submit.click()
         response = await created.value
@@ -569,6 +590,7 @@ async def run_journey(args: argparse.Namespace) -> bool:
         browser = await driver.chromium.launch(headless=not args.headed)
         context = await browser.new_context(
             viewport={"width": 1280, "height": 860},
+            locale="es-ES" if args.language == "es" else "en-US",
             record_video_dir=str(out / "video") if args.video else None,
         )
         page = await context.new_page()

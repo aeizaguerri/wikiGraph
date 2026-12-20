@@ -1,4 +1,4 @@
-"""Browser regression coverage for the selected Variant C launch surface."""
+"""Browser regression coverage for the landing's launch flow."""
 
 from __future__ import annotations
 
@@ -9,31 +9,32 @@ import pytest
 
 from tests.support.browser import BOOT_TIMEOUT
 from tests.support.mediawiki import FakeMediaWiki
+from tests.support.wikipedia import BrowserWikipedia
 
 
-async def test_variant_c_landing_is_search_first_with_supported_defaults(
+async def test_landing_creates_a_graph_with_defaults_even_when_wikipedia_is_unreachable(
     browser_page: Any, view_server: httpx.AsyncClient, stub: FakeMediaWiki
 ) -> None:
+    # browser_wikipedia answers nothing, so every preview lookup fails.
     stub.add_page("Apache Spark")
     await browser_page.goto(str(view_server.base_url))
     await browser_page.wait_for_function("() => !document.getElementById('landing-view').hidden")
 
-    assert await browser_page.is_visible("#launch-form")
     assert await browser_page.is_visible("#launch-seed")
-    assert await browser_page.get_attribute("#launch-depth .chip[data-depth='2']", "aria-pressed") == "true"
-    assert await browser_page.get_attribute("#launch-edition [data-language='es']", "aria-pressed") == "true"
-    assert await browser_page.is_visible("#launch-submit")
-    assert await browser_page.locator(".variant-switcher").count() == 0
-    assert await browser_page.locator(".phase-controls").count() == 0
-    assert await browser_page.locator("[data-phase]").count() == 0
-    assert await browser_page.locator("#launch-chip").count() == 0
-    assert await browser_page.input_value("#launch-seed") == "Apache Spark"
+    assert await browser_page.input_value("#launch-seed") == ""
+    assert await browser_page.get_attribute("#launch-seed", "placeholder") == "Title or link"
+    assert await browser_page.text_content("#launch-submit") == "Create graph"
+    assert await browser_page.locator("#launch-edition").count() == 0
+    assert not await browser_page.is_visible("#launch-depth")
+    assert not await browser_page.is_visible("#recent")
+    await browser_page.fill("#launch-seed", "Apache Spark")
+    await browser_page.wait_for_function("() => document.getElementById('landing-view').dataset.state === 'network-error'")
     async with browser_page.expect_request(
         lambda request: request.method == "POST" and request.url.endswith("/api/runs")
     ) as launched:
         await browser_page.click("#launch-submit")
     assert (await launched.value).post_data_json == {
-        "seed": "Apache Spark", "language": "es", "depth": 2, "nodeCap": 5000,
+        "seed": "Apache Spark", "language": "es", "depth": 3, "nodeCap": 5000,
     }
 
 
@@ -74,16 +75,23 @@ async def test_variant_c_mid_crawl_failure_is_visible_without_graph_or_retry(
 
 
 async def test_variant_c_real_run_uses_live_graph_preview_and_same_run_url(
-    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
+    stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any,
+    browser_wikipedia: BrowserWikipedia,
 ) -> None:
     gate = stub.gate("Selva")
     stub.add_page("Selva", [(0, "Rosario")])
     stub.add_page("Rosario")
+    browser_wikipedia.add_page("es", "Selva", ["Rosario"])
+    browser_wikipedia.add_page("es", "Rosario")
 
     await browser_page.goto(str(view_server.base_url))
-    await browser_page.fill("#launch-seed", "Selva")
-    await browser_page.click("#launch-depth .chip:has-text('1')")
-    await browser_page.click("#launch-submit")
+    await browser_page.fill("#launch-seed", "https://es.wikipedia.org/wiki/Selva")
+    await browser_page.click("#launch-depth label:has-text('1')")
+    async with browser_page.expect_request(
+        lambda request: request.method == "POST" and request.url.endswith("/api/runs")
+    ) as launched:
+        await browser_page.click("#launch-submit")
+    assert (await launched.value).post_data_json["depth"] == 1
     await browser_page.wait_for_function("() => new URL(location.href).searchParams.has('run')", timeout=BOOT_TIMEOUT)
     run_id = await browser_page.evaluate("() => new URL(location.href).searchParams.get('run')")
     await browser_page.wait_for_function("() => window.__wikigraph && window.__wikigraph.graph.hasNode('Selva')", timeout=BOOT_TIMEOUT)

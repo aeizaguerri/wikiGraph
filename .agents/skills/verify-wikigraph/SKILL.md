@@ -76,9 +76,10 @@ $W journey launch-errors
 
 Stable handles for ad-hoc driving, all from `frontend/index.html`:
 
-- Form `Launch a new crawl run`, seed textbox label `Article or Wikipedia URL`, submit button `#launch-submit`
-- Chips `#launch-depth [data-depth=N]` and `#launch-edition [data-language=es|en]`, with state in `aria-pressed`
-- `#launch-error` (role `alert`) and `#launch-progress`
+- Form `Create a graph`, combobox label `Wikipedia article` (`#launch-seed`, suggestions in `#launch-suggestions [role=option]`), submit button `#launch-submit` (`Create graph`)
+- `#landing-view[data-state]`: `empty`, `searching`, `suggestions`, `not-found`, `invalid-url`, `loading`, `ready`, `creating` or `network-error`
+- No edition control: a pasted link carries its edition, anything else uses the browser language (es* → es, else en). Depth radios `#launch-depth input[name=depth]` (default 3) show only with a preview, under the graph `#preview-graph`
+- `#launch-message` (preview state), `#launch-error` (role `alert`, backend errors) and `#launch-progress`; recent searches in `#recent-list` (localStorage `wikigraph.recentSearches`)
 - Run view: `#run-title`, `#run-badge` (`Live`/`Ready`/`Needs attention`), `#run-crawled`, `#run-discovered`, `#notice`, `#truncation` (role `status`)
 - Region `Interactive graph`, buttons `Expand graph` and `Close expanded graph`, `#lens-community`, `#lens-level`, `#legend-title`, `#legend-entries li`
 - Info card `#info-card` with `#card-title`, `#card-level`, `#card-degree`, `#card-community` and link `Open on Wikipedia`
@@ -120,5 +121,5 @@ $W list                      # instances this harness knows about
 
 - **The committed bundle is what gets served.** `src/wikigraph/static/` is tracked build output. `--build` rewrites those tracked, hash-named files, so you get a git diff. Commit it only if the change is meant to ship a new bundle, and otherwise `git checkout -- src/wikigraph/static`.
 - Real Wikipedia changes over time, so node counts vary between runs. Assert relationships (UI = API, no dangling edges, a single seed), not fixed numbers. On 2026-12-06, `Apache Spark` (es) at depth 1 gave 46 nodes and 1 crawled article.
-- The UI has no node-cap control (`#launch-cap` is hidden, always 5000). To test the cap, use the API: `POST /api/runs` with a `nodeCap`.
+- The UI has no node-cap control (always 5000). To test the cap, use the API: `POST /api/runs` with a `nodeCap`.
 - Depth 2–3 from the UI with the default User-Agent can take minutes. Raise `--timeout` (seconds) or set `WIKIGRAPH_USER_AGENT`.

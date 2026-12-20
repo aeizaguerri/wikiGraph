@@ -371,7 +371,7 @@ const launcher = createLauncher(launchForm, async (values) => {
   renderRunState({ runId, status: "running", crawled: 0, discovered: 1, currentDepth: 0, recent: [] });
   refreshRun(runId).catch((error) => showNotice(error.message));
   watchRun(runId);
-  return {};
+  return { runId };
 });
 
 retryButton.addEventListener("click", async () => {
