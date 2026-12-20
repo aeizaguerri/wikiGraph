@@ -319,7 +319,6 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   --ink-2: #5E7183;
   --line: #5E7183;
   --hairline: rgb(23 50 77 / 0.1);
-  --leader: rgb(23 50 77 / 0.35);
   --hydro: #9FB3C2;
   --accent: #C0267E;
   --accent-press: #A61F6C;
@@ -368,9 +367,6 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   --busy-opacity: 0.72;
   --recent-row-h: 32px;
   --recent-color-step: 11.1%;
-  --leader-gap: 4px;
-  --leader-dot: 1px;
-  --leader-y: 70%;
 
   /* Motion */
   --motion-press: 150ms;
@@ -581,17 +577,15 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   font-size: var(--text-label);
   text-align: left;
   color: var(--ink);
-  /* Atlas-index leader dots run under the gap between title and edition. */
-  background: radial-gradient(circle, var(--leader) var(--leader-dot), transparent calc(var(--leader-dot) + 0.5px))
-    0 var(--leader-y) / var(--leader-gap) var(--leader-gap) repeat-x;
+  background: none;
   border: 0;
   border-radius: var(--radius);
   cursor: pointer;
 }
 .landing-recent-list button:hover .landing-recent-title { text-decoration: underline; text-underline-offset: 3px; }
 .landing-recent-list button:focus-visible { outline: var(--ring-w) solid var(--focus); outline-offset: var(--ring-offset); }
-.landing-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-1); background: var(--paper); }
-.landing-recent-meta { flex: none; padding-left: var(--space-1); background: var(--paper); font-family: var(--font-label); font-size: var(--text-small); color: var(--ink-2); }
+.landing-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.landing-recent-meta { flex: none; font-family: var(--font-label); font-size: var(--text-small); color: var(--ink-2); }
 
 /* ---------- Graph area: full bleed on plain map paper ---------- */
 .landing-map {
