@@ -15,6 +15,7 @@ import uvicorn
 
 from tests.support.browser import boot_view, completed_run, view_url
 from tests.support.mediawiki import FakeMediaWiki
+from tests.support.wikipedia import BROWSER_FONTS, BROWSER_WIKIPEDIA, BrowserWikipedia, is_outside_request
 from wikigraph.app import STATIC_DIR, create_app
 from wikigraph.runs import InMemoryCrawlRunStore
 
@@ -46,7 +47,9 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
 
 def console_errors(bucket: list[str]) -> Callable[[Any], None]:
     def handler(message: Any) -> None:
-        if message.type == "error":
+        # A browser request to Wikipedia or the font host that the test did
+        # not answer is aborted on purpose; Chromium logs it as an error.
+        if message.type == "error" and not is_outside_request(message.location.get("url", "")):
             bucket.append(message.text)
 
     return handler
@@ -94,16 +97,30 @@ def view_store() -> InMemoryCrawlRunStore:
 
 
 @pytest.fixture
+def browser_wikipedia() -> BrowserWikipedia:
+    return BrowserWikipedia()
+
+
+@pytest.fixture
 async def browser_page(
-    request: pytest.FixtureRequest, view_server: httpx.AsyncClient
+    request: pytest.FixtureRequest, view_server: httpx.AsyncClient, browser_wikipedia: BrowserWikipedia
 ) -> AsyncIterator[Any]:
-    """Chromium page that fails teardown on unexpected browser errors."""
+    """Chromium page that fails teardown on unexpected browser errors.
+
+    The browser reads Spanish first, and never reaches the internet: Wikipedia
+    answers come from ``browser_wikipedia`` and everything else outside is
+    aborted.
+    """
     expected_statuses = getattr(request, "param", ())
     playwright = pytest.importorskip("playwright.async_api")
     page_errors: list[str] = []
     driver = await playwright.async_playwright().start()
     browser = await driver.chromium.launch()
-    page = await browser.new_page()
+    context = await browser.new_context(locale="es-ES")
+    await context.route(BROWSER_WIKIPEDIA, browser_wikipedia.route)
+    for fonts in BROWSER_FONTS:
+        await context.route(fonts, lambda route: route.abort())
+    page = await context.new_page()
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     page.on("console", console_errors(page_errors))
     await page.context.tracing.start(screenshots=True, snapshots=True)
@@ -119,6 +136,7 @@ async def browser_page(
             trace = TRACE_DIR / f"{name}.zip"
         await page.context.tracing.stop(path=trace)
     await page.close()
+    await context.close()
     await browser.close()
     await driver.stop()
     unexpected = [
