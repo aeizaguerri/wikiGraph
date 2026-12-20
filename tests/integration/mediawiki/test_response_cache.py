@@ -215,3 +215,61 @@ async def test_matching_runs_keep_distinct_ids_while_sharing_upstream_cache(
             )
             assert first.json()["runId"] != second.json()["runId"]
     await governor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_durable_cache_write_does_not_delay_the_crawl() -> None:
+    import threading
+
+    provider = FakeMediaWiki()
+    provider.add_page("Hub", links=[(0, "Leaf")])
+    write_may_finish = threading.Event()
+    writes: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=[], request=request)
+        write_may_finish.wait(timeout=5)
+        writes.append(request)
+        return httpx.Response(201, request=request)
+
+    cache_http = httpx.Client(transport=httpx.MockTransport(respond))
+    cache = SupabaseResponseCache("https://db.example", "secret", client=cache_http)
+    governor = GlobalWikimediaGovernor()
+    client = MediaWikiClient("en", provider.transport, governor=governor, cache=cache)
+    try:
+        expected = [ArticleLink("Leaf", 0)]
+        assert await client.article_links("Hub") == expected
+        assert await client.article_links("Hub") == expected
+        assert len(provider.requests) == 1
+        assert writes == []
+    finally:
+        write_may_finish.set()
+        await client.aclose()
+        await governor.shutdown()
+        cache_http.close()
+    assert len(writes) == 1
+    assert writes[0].headers["Prefer"] == "resolution=merge-duplicates,return=minimal"
+
+
+@pytest.mark.asyncio
+async def test_rejected_durable_cache_write_fails_when_the_client_closes() -> None:
+    provider = FakeMediaWiki()
+    provider.add_page("Hub")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=[], request=request)
+        return httpx.Response(409, request=request)
+
+    cache_http = httpx.Client(transport=httpx.MockTransport(respond))
+    cache = SupabaseResponseCache("https://db.example", "secret", client=cache_http)
+    governor = GlobalWikimediaGovernor()
+    client = MediaWikiClient("en", provider.transport, governor=governor, cache=cache)
+    try:
+        assert await client.article_links("Hub") == []
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.aclose()
+    finally:
+        await governor.shutdown()
+        cache_http.close()
