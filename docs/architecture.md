@@ -126,9 +126,14 @@ The frontend is plain JavaScript built with Vite. Its files are in [`frontend/sr
 | File | Contents |
 |---|---|
 | `main.js` | Page state, URL parameters (`run`, `color`), the event stream, polling, and the retry button. |
-| `launcher.js` | The launch form, its validation, and progress display. |
+| `launcher.js` | The landing page: the article field and its suggestions, the preview and depth control, recent searches, and the launch request. |
+| `wikipedia.js` | Reads Wikipedia from the browser for the landing: the seed parser, title suggestions from both editions, and the 40-article preview. |
+| `preview-graph.js` | Draws the landing preview as a radial SVG graph. |
+| `recent.js` | The last ten searches, kept in the browser's `localStorage`. |
 | `experience.js` | The Sigma.js graph view: force layout, hover and pin selection, dragging, and touch gestures. |
 | `graph-style.js` | Colors by community or by crawl level, node size by degree, and Wikipedia links. |
+
+The landing preview is the only place the browser talks to Wikipedia, and it is best effort. Creating a graph never waits for it, and the backend decides whether the article exists.
 
 While a run is in progress, the page fetches `/preview` after each progress event and updates the graph in place. The page keeps the camera and the existing node positions.
 

@@ -36,6 +36,8 @@ async def test_browser_launch_shows_real_preview_and_reconnects_without_relaunch
     await browser_page.wait_for_function(
         "() => new URL(location.href).searchParams.has('run')", timeout=BOOT_TIMEOUT
     )
+    # The landing may look the article up on Wikipedia; the run view never does.
+    browser_requests.clear()
     run_url = browser_page.url
     await browser_page.wait_for_function(
         "() => window.__wikigraph && window.__wikigraph.graph.hasNode('Live preview')",
