@@ -319,6 +319,7 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   --ink-2: #5E7183;
   --line: #5E7183;
   --hairline: rgb(23 50 77 / 0.1);
+  --leader: rgb(23 50 77 / 0.35);
   --hydro: #9FB3C2;
   --accent: #C0267E;
   --accent-press: #A61F6C;
@@ -355,7 +356,7 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   --segment-h: 32px;
   --segment-w: 40px;
   --logo-size: 24px;
-  --radius: 8px;
+  --radius: 3px;
   --ring-w: 2px;
   --ring-offset: 2px;
   --mark-size: 40px;
@@ -367,6 +368,9 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   --busy-opacity: 0.72;
   --recent-row-h: 32px;
   --recent-color-step: 11.1%;
+  --leader-gap: 4px;
+  --leader-dot: 1px;
+  --leader-y: 70%;
 
   /* Motion */
   --motion-press: 150ms;
@@ -435,11 +439,6 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   letter-spacing: var(--tracking-headline);
   text-wrap: balance;
 }
-.landing-lede {
-  margin: var(--space-3) 0 0;
-  color: var(--ink-2);
-  text-wrap: pretty;
-}
 
 /* ---------- Form ---------- */
 .landing-form {
@@ -476,39 +475,43 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
 .landing-field::placeholder { color: var(--ink-2); }
 .landing-field:hover { border-color: var(--ink); }
 .landing-field:focus {
-  outline: var(--ring-w) solid var(--focus);
-  outline-offset: var(--ring-offset);
-  border-color: var(--ink);
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: inset 0 0 0 1px var(--focus);
 }
 .landing-field[aria-invalid="true"] { border-color: var(--error); }
 
+/* The list hangs from the field as one sheet: no gap, no floating panel. */
+.landing-field[aria-expanded="true"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .landing-suggestions {
   position: absolute;
   z-index: 2;
-  top: calc(100% + var(--space-1));
+  top: 100%;
   left: 0;
   right: 0;
   margin: 0;
-  padding: var(--space-1);
+  padding: 0;
   list-style: none;
   max-height: var(--suggestions-max);
   overflow-y: auto;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 2px solid var(--focus);
+  border-top: 1px solid var(--hairline);
+  border-radius: 0 0 var(--radius) var(--radius);
 }
 .landing-suggestions li {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: calc(var(--radius) - var(--space-1));
+  padding: var(--space-2) var(--space-4);
   cursor: pointer;
   color: var(--ink);
 }
+.landing-suggestions li + li { border-top: 1px solid var(--hairline); }
 .landing-suggestions li:hover,
 .landing-suggestions li[aria-selected="true"] { background: var(--surface-active); }
+.landing-suggestions li[aria-selected="true"] { box-shadow: inset var(--ring-w) 0 0 var(--ink); }
 .landing-option-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .landing-option-meta {
   flex: none;
@@ -555,9 +558,7 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
 
 /* Recent searches */
 .landing-recent {
-  margin: 0 var(--space-6) var(--space-7);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--hairline);
+  margin: var(--space-2) var(--space-6) var(--space-7);
 }
 .landing-recent-list { margin: 0; padding: 0; list-style: none; }
 /* Older titles move from ink to the secondary ink, never lose opacity, so
@@ -580,15 +581,17 @@ body { color: var(--proto-text); font: 14px/1.45 ui-sans-serif, system-ui, sans-
   font-size: var(--text-label);
   text-align: left;
   color: var(--ink);
-  background: none;
+  /* Atlas-index leader dots run under the gap between title and edition. */
+  background: radial-gradient(circle, var(--leader) var(--leader-dot), transparent calc(var(--leader-dot) + 0.5px))
+    0 var(--leader-y) / var(--leader-gap) var(--leader-gap) repeat-x;
   border: 0;
   border-radius: var(--radius);
   cursor: pointer;
 }
 .landing-recent-list button:hover .landing-recent-title { text-decoration: underline; text-underline-offset: 3px; }
 .landing-recent-list button:focus-visible { outline: var(--ring-w) solid var(--focus); outline-offset: var(--ring-offset); }
-.landing-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.landing-recent-meta { flex: none; font-family: var(--font-label); font-size: var(--text-small); color: var(--ink-2); }
+.landing-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: var(--space-1); background: var(--paper); }
+.landing-recent-meta { flex: none; padding-left: var(--space-1); background: var(--paper); font-family: var(--font-label); font-size: var(--text-small); color: var(--ink-2); }
 
 /* ---------- Graph area: full bleed on plain map paper ---------- */
 .landing-map {
