@@ -48,8 +48,9 @@ test("parseLens preserves either supported choice and defaults unknown input", (
   assert.equal(parseLens(undefined), "community");
 });
 
-test("nodeSize uses square-root degree scaling", () => {
+test("nodeSize uses square-root degree scaling up to a cap", () => {
   assert.equal(nodeSize(0), 2.5);
+  assert.equal(nodeSize(1150), 12);
   assert.equal(nodeSize(1), 3.6);
   assert.ok(Math.abs(nodeSize(9) - 5.8) < 1e-12);
 });

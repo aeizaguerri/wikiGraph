@@ -32,6 +32,8 @@ export const PAPER_COLOR = "#F1F4F2";
 const DIM_NODE_COLOR = "#D9E0E3";
 const MIN_NODE_SIZE = 2.5;
 const SIZE_GROWTH = 1.1;
+// Hubs with a thousand links would otherwise cover their own leaves.
+const MAX_NODE_SIZE = 12;
 
 export function communityColor(communityId) {
   return COMMUNITY_PALETTE[communityId] ?? NEUTRAL_COLOR;
@@ -52,7 +54,7 @@ export function parseLens(value) {
 }
 
 export function nodeSize(degree) {
-  return MIN_NODE_SIZE + SIZE_GROWTH * Math.sqrt(degree);
+  return Math.min(MIN_NODE_SIZE + SIZE_GROWTH * Math.sqrt(degree), MAX_NODE_SIZE);
 }
 
 export function wikipediaUrl(language, title) {
