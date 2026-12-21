@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.support.browser import BOOT_TIMEOUT
+from tests.support.browser import BOOT_TIMEOUT, GRAPH_READY_JS, STATUS_LABEL_JS
 from tests.support.mediawiki import FakeMediaWiki
 from tests.support.wikipedia import BrowserWikipedia
 
@@ -18,7 +18,8 @@ async def test_landing_creates_a_graph_with_defaults_even_when_wikipedia_is_unre
     # browser_wikipedia answers nothing, so every preview lookup fails.
     stub.add_page("Apache Spark")
     await browser_page.goto(str(view_server.base_url))
-    await browser_page.wait_for_function("() => !document.getElementById('landing-view').hidden")
+    assert await browser_page.get_attribute("#app", "data-view") == "landing"
+    assert not await browser_page.is_visible("#details")
 
     assert await browser_page.is_visible("#launch-seed")
     assert await browser_page.input_value("#launch-seed") == ""
@@ -28,7 +29,7 @@ async def test_landing_creates_a_graph_with_defaults_even_when_wikipedia_is_unre
     assert not await browser_page.is_visible("#launch-depth")
     assert not await browser_page.is_visible("#recent")
     await browser_page.fill("#launch-seed", "Apache Spark")
-    await browser_page.wait_for_function("() => document.getElementById('landing-view').dataset.state === 'network-error'")
+    await browser_page.wait_for_function("() => document.getElementById('app').dataset.state === 'network-error'")
     async with browser_page.expect_request(
         lambda request: request.method == "POST" and request.url.endswith("/api/runs")
     ) as launched:
@@ -48,7 +49,7 @@ async def test_variant_c_invalid_seed_error_recovers_inline(
     await browser_page.fill("#launch-seed", "Inexistente")
     await browser_page.click("#launch-submit")
     await browser_page.wait_for_function("() => document.getElementById('launch-error').textContent.length > 0", timeout=BOOT_TIMEOUT)
-    assert await browser_page.is_visible("#landing-view")
+    assert await browser_page.get_attribute("#app", "data-view") == "landing"
     await browser_page.fill("#launch-seed", "Historia")
     await browser_page.click("#launch-submit")
     await browser_page.wait_for_function("() => new URL(location.href).searchParams.has('run')", timeout=BOOT_TIMEOUT)
@@ -63,15 +64,11 @@ async def test_variant_c_mid_crawl_failure_is_visible_without_graph_or_retry(
     await browser_page.goto(str(view_server.base_url))
     await browser_page.fill("#launch-seed", "Historia")
     await browser_page.click("#launch-submit")
-    await browser_page.wait_for_function("() => document.getElementById('run-state').textContent.includes('failed')", timeout=BOOT_TIMEOUT)
-    assert await browser_page.is_visible("#run-waiting")
-    assert not await browser_page.is_visible("#run-retry")
-    assert await browser_page.locator("#run-orbit").count() == 0
-    assert await browser_page.text_content("#run-badge") == "Needs attention"
-    assert "failed" in (await browser_page.text_content("#run-state")).lower()
-    assert await browser_page.locator("#run-crawled").count() == 1
-    assert await browser_page.locator("#run-discovered").count() == 1
-    assert await browser_page.text_content("#run-detail") == "This run failed and did not produce a completed Graph."
+    await browser_page.wait_for_function(f"() => {STATUS_LABEL_JS} === 'Failed'", timeout=BOOT_TIMEOUT)
+    assert await browser_page.get_attribute("#app", "data-view") == "graph"
+    assert await browser_page.text_content("#graph-title") == "Historia"
+    assert not await browser_page.is_visible("#graph-resume")
+    assert await browser_page.evaluate("() => window.__wikigraph") is None
 
 
 async def test_variant_c_real_run_uses_live_graph_preview_and_same_run_url(
@@ -95,20 +92,16 @@ async def test_variant_c_real_run_uses_live_graph_preview_and_same_run_url(
     await browser_page.wait_for_function("() => new URL(location.href).searchParams.has('run')", timeout=BOOT_TIMEOUT)
     run_id = await browser_page.evaluate("() => new URL(location.href).searchParams.get('run')")
     await browser_page.wait_for_function("() => window.__wikigraph && window.__wikigraph.graph.hasNode('Selva')", timeout=BOOT_TIMEOUT)
-    assert await browser_page.is_visible("#run-view")
-    assert "Building your Graph" in await browser_page.text_content("#run-state")
-    assert await browser_page.text_content("#run-detail") == "You can leave this tab. The server keeps the run alive."
-    assert await browser_page.locator("#run-orbit").count() == 0
-    assert await browser_page.text_content("#run-badge") == "Live"
-    assert await browser_page.text_content("#run-crawled") == "0"
-    assert await browser_page.text_content("#run-discovered") == "1"
-    assert await browser_page.locator("#launch-chip").count() == 0
+    assert await browser_page.get_attribute("#app", "data-view") == "graph"
+    assert await browser_page.get_attribute("#app", "data-search") == "collapsed"
+    assert await browser_page.input_value("#launch-seed") == ""
+    assert await browser_page.get_attribute("#launch-seed", "placeholder") == "New graph from an article"
+    assert await browser_page.text_content("#graph-title") == "Selva"
+    assert await browser_page.text_content("#graph-status-label") == "Building"
 
     gate.set()
-    await browser_page.wait_for_function("() => document.getElementById('run-waiting').hidden && window.__wikigraph.graph.hasNode('Rosario')", timeout=BOOT_TIMEOUT)
+    await browser_page.wait_for_function(f"() => {GRAPH_READY_JS} && window.__wikigraph.graph.hasNode('Rosario')", timeout=BOOT_TIMEOUT)
     assert f"run={run_id}" in browser_page.url
-    assert await browser_page.locator("#run-orbit").count() == 0
-    assert await browser_page.text_content("#run-badge") == "Ready"
-    assert int(await browser_page.text_content("#run-crawled")) > 0
-    assert int(await browser_page.text_content("#run-discovered")) >= int(await browser_page.text_content("#run-crawled"))
-
+    state = (await view_server.get(f"/api/runs/{run_id}")).json()
+    assert await browser_page.text_content("#fact-crawled") == str(state["crawled"])
+    assert await browser_page.text_content("#fact-found") == str(state["discovered"])

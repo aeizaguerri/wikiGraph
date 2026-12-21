@@ -33,6 +33,6 @@ Each feature file has an H1, one user-visible paragraph, then exactly four H2s: 
 
 - [Launch a crawl](./launch-crawl.md): the landing form (title, URL, depth, edition), live progress, the completed graph, validation errors and the API entry point. Journeys: `launch`, `launch-errors`.
 - [Reopen a run](./reopen-run.md): a shareable `?run=` link restores the graph and lens, and an unknown id shows a notice. Journey: `reopen`.
-- [Select an article](./graph-selection.md): hover spotlight, click to pin, the info card, the Wikipedia link and backdrop deselect. Journey: `select`.
+- [Select an article](./graph-selection.md): hover spotlight, click to pin, the selected article block, the Wikipedia link and backdrop deselect. Journey: `select`.
 - [Color lens](./color-lens.md): Community or Level coloring, the legend and URL persistence. Journey: `lens`.
-- [Expand the graph](./expand-graph.md): full-screen graph view, Escape and Close, and focus handling. Journey: `expand`.
+- [Search from the graph view](./search-from-graph.md): the compact field opens search in place of the details, and a new graph swaps in without a page load. Journey: `search`.

@@ -27,8 +27,8 @@ async def test_static_ui_carries_the_readability_markers(client):
     assert page.status_code == 200
     html = page.text
     assert 'id="legend"' in html
-    assert 'id="truncation"' in html
-    assert 'id="info-card"' in html
+    assert 'id="graph-status"' in html
+    assert 'id="selection"' in html
     assert 'id="graph"' in html
     assert 'id="lens-community"' in html
     assert 'id="lens-level"' in html

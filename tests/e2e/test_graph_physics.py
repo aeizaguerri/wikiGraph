@@ -26,7 +26,6 @@ from tests.support.mediawiki import FakeMediaWiki
 FROST_PAUSE = 0.4
 
 STATE_JS = "() => window.__wikigraph.getState()"
-STATUS_JS = "() => document.getElementById('status').textContent"
 
 
 async def test_settle_rests_then_drag_re_heats_and_decays_to_rest(
@@ -37,9 +36,8 @@ async def test_settle_rests_then_drag_re_heats_and_decays_to_rest(
     run_id = await completed_run(stub, view_server, seed="Ana", depth=2)
 
     await boot_view(browser_page, view_server, run_id)
-    assert await browser_page.evaluate(STATUS_JS) == "settling…"
+    assert await browser_page.evaluate(STATE_JS) == "settling"
     await wait_static(browser_page)
-    assert await browser_page.evaluate(STATUS_JS) == ""
     before = await browser_page.evaluate(POSITIONS_JS)
     await asyncio.sleep(FROST_PAUSE)
     assert await browser_page.evaluate(POSITIONS_JS) == before
@@ -49,12 +47,10 @@ async def test_settle_rests_then_drag_re_heats_and_decays_to_rest(
     await browser_page.mouse.down()
     await browser_page.mouse.move(pos["x"] + 60, pos["y"] + 30, steps=6)
     assert await browser_page.evaluate(STATE_JS) == "re-heating"
-    assert await browser_page.evaluate(STATUS_JS) == "re-heating…"
     await browser_page.mouse.move(pos["x"] + 120, pos["y"] + 60, steps=6)
     await browser_page.mouse.up()
 
     await page_decay(browser_page)
-    assert await browser_page.evaluate(STATUS_JS) == ""
     after = await browser_page.evaluate(POSITIONS_JS)
     assert after != before
     await asyncio.sleep(FROST_PAUSE)

@@ -1,11 +1,11 @@
 # Select an article
 
-On a completed graph, hovering a node spotlights it and its neighbors and dims the rest. Clicking pins the node and opens an info card with title, level, degree (`N links`), community and an `Open on Wikipedia` link for the run's edition. Clicking the empty backdrop clears the selection.
+On a completed graph, hovering a node spotlights it and its neighbors and dims the rest. Clicking pins the node and fills the selected article block in the details column: title, level, links (`N in this graph`), community by name and an `Open on Wikipedia` link for the graph's edition. Clicking the empty backdrop clears the selection.
 
 ## Sub-features
 
 - `select-hover` spotlights the hovered node.
-- `select-pin` pins the clicked node, and the info card opens.
+- `select-pin` pins the clicked node, and the selected article block opens.
 - `select-card` shows card facts that match the graph (degree = in+out links) and a link to `https://<lang>.wikipedia.org/wiki/<Title>`.
 - `select-clear` hides the card when the backdrop is clicked.
 - `select-touch` taps to pin and drags to pan on touch screens. Not scripted: see Gotchas.
@@ -23,9 +23,9 @@ Preconditions:
 - The layout has settled (`getState() === 'static'`). The journey waits for it.
 
 - **Hover.** Run `$W journey select --run $RUN`. The mouse moves over the seed node, at a position computed from `window.__wikigraph` and `sigma.graphToViewport`, and `getSpotlight()` becomes the seed.
-- **Pin.** The journey clicks the same point. `#info-card` is shown, `#card-title` is the seed and `getSelected()` is the seed.
-- **Card facts.** `#card-degree` reads `<graph.degree(seed)> links`, and the `Open on Wikipedia` href starts with `https://<language>.wikipedia.org/wiki/`.
-- **Clear.** After 700 ms, the journey clicks a canvas point with no node and not under the card. `#info-card` is hidden and `getSelected()` is `null`.
+- **Pin.** The journey clicks the same point. `#selection` is shown, `#selection-title` is the seed and `getSelected()` is the seed.
+- **Selected facts.** `#selection-links` reads `<graph.degree(seed)> in this graph`, `#selection-community-name` is an article in the graph, and the `Open on Wikipedia` href starts with `https://<language>.wikipedia.org/wiki/`.
+- **Clear.** After 700 ms, the journey clicks a canvas point with no node and no node. `#selection` is hidden and `getSelected()` is `null`.
 - **Proof.** `01-hover.png`, `02-pinned.png` and `03-cleared.png` with their ARIA snapshots.
 
 ## Gotchas

@@ -61,6 +61,19 @@ def populate(stub: FakeMediaWiki) -> None:
     stub.add_page("Selva")
     stub.add_page("Física")
 
+def community_names(graph: dict[str, Any]) -> dict[int, str]:
+    """Each community's name: its member with the most links in the graph,
+    ties to the lower level, then the earlier title."""
+    degree: dict[str, int] = {}
+    for edge in graph["edges"]:
+        for end in (edge["source"], edge["target"]):
+            degree[end] = degree.get(end, 0) + 1
+    names: dict[int, str] = {}
+    for node in sorted(graph["nodes"], key=lambda n: (-degree.get(n["title"], 0), n["level"], n["title"])):
+        names.setdefault(node["communityId"], node["title"])
+    return names
+
+
 async def wait_static(page: Any, condition: str = "true") -> None:
     """The physics contract at rest, optionally with an extra page condition."""
     await page.wait_for_function(

@@ -7,108 +7,112 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@400;500&display=swap" />
-    <script type="module" crossorigin src="/assets/index-CLd3lgkp.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CnraP4lt.css">
+    <script type="module" crossorigin src="/assets/index-BqRc1ROB.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-D-J5HySD.css">
   </head>
   <body>
-    <main id="stage" class="stage c-stage">
-      <section id="landing-view" class="landing" data-state="empty">
-        <div class="landing-panel">
-          <a class="landing-logo" href="/">
-            <svg class="landing-logo-mark" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 12 L5.5 7 M12 12 L18.5 6.5 M12 12 L16 19" class="landing-logo-edge" />
-              <circle cx="12" cy="12" r="2.6" class="landing-logo-root" />
-              <circle cx="5.5" cy="7" r="1.6" class="landing-logo-node" />
-              <circle cx="18.5" cy="6.5" r="1.6" class="landing-logo-node" />
-              <circle cx="16" cy="19" r="1.6" class="landing-logo-node" />
-            </svg>
-            <span>wikiGraph</span>
-          </a>
-          <header class="landing-intro">
-            <h1>Explore Wikipedia as a graph</h1>
-          </header>
-          <form id="launch-form" class="landing-form" aria-label="Create a graph" novalidate>
-            <div class="landing-group">
-              <label class="landing-label" for="launch-seed">Wikipedia article</label>
-              <div class="landing-combo">
-                <input id="launch-seed" name="seed" type="text" class="landing-field" autocomplete="off" spellcheck="false" placeholder="Title or link" role="combobox" aria-autocomplete="list" aria-controls="launch-suggestions" aria-expanded="false" aria-describedby="launch-message" />
-                <ul id="launch-suggestions" class="landing-suggestions" role="listbox" aria-label="Suggested articles" hidden></ul>
-              </div>
-              <p id="launch-message" class="landing-message" aria-live="polite" hidden></p>
+    <main id="app" class="app" data-view="landing" data-search="collapsed" data-state="empty">
+      <div class="app-panel">
+        <a class="app-logo" href="/">
+          <svg class="app-logo-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 12 L5.5 7 M12 12 L18.5 6.5 M12 12 L16 19" class="app-logo-edge" />
+            <circle cx="12" cy="12" r="2.6" class="app-logo-root" />
+            <circle cx="5.5" cy="7" r="1.6" class="app-logo-node" />
+            <circle cx="18.5" cy="6.5" r="1.6" class="app-logo-node" />
+            <circle cx="16" cy="19" r="1.6" class="app-logo-node" />
+          </svg>
+          <span class="app-logo-name">wikiGraph</span>
+        </a>
+        <header class="landing-intro">
+          <h1>Explore Wikipedia as a graph</h1>
+        </header>
+        <form id="launch-form" class="landing-form" aria-label="Create a graph" novalidate>
+          <div class="landing-group">
+            <label class="landing-label" for="launch-seed">Wikipedia article</label>
+            <div class="landing-combo">
+              <input id="launch-seed" name="seed" type="text" class="landing-field" autocomplete="off" spellcheck="false" placeholder="Title or link" role="combobox" aria-autocomplete="list" aria-controls="launch-suggestions" aria-expanded="false" aria-describedby="launch-message" />
+              <ul id="launch-suggestions" class="landing-suggestions" role="listbox" aria-label="Suggested articles" hidden></ul>
             </div>
-            <button id="launch-submit" class="landing-button" type="submit">Create graph</button>
-            <p id="launch-progress" class="landing-message" aria-live="polite" hidden></p>
-            <p id="launch-error" class="landing-message" data-tone="error" role="alert" hidden></p>
-          </form>
-        </div>
-        <section class="landing-map" aria-label="Graph preview">
-          <div id="preview-graph" class="landing-graph">
-            <div id="preview-empty" class="landing-graph-empty">
-              <div class="landing-center-mark" aria-hidden="true"></div>
-              <p>Your article goes here, with the articles it links to around it</p>
-            </div>
+            <p id="launch-message" class="landing-message" aria-live="polite" hidden></p>
           </div>
-          <div class="landing-map-foot">
-            <fieldset id="launch-depth" class="landing-depth" hidden>
-              <legend class="landing-label">Depth</legend>
-              <div class="landing-segmented">
-                <label><input type="radio" name="depth" value="1" form="launch-form" /><span>1</span></label>
-                <label><input type="radio" name="depth" value="2" form="launch-form" /><span>2</span></label>
-                <label><input type="radio" name="depth" value="3" form="launch-form" checked /><span>3</span></label>
-              </div>
-              <p id="depth-help" class="landing-help" aria-live="polite"></p>
-            </fieldset>
-            <p id="preview-caption" class="landing-caption" hidden></p>
-          </div>
-        </section>
-        <section id="recent" class="landing-recent" aria-labelledby="recent-heading" hidden>
-          <h2 id="recent-heading" class="landing-label">Recent searches</h2>
-          <ul id="recent-list" class="landing-recent-list"></ul>
-        </section>
-      </section>
+          <button id="launch-submit" class="landing-button" type="submit">Create graph</button>
+          <p id="launch-error" class="landing-message" data-tone="error" role="alert" hidden></p>
+        </form>
 
-      <section id="run-view" class="c-run" hidden>
-        <header class="c-header"><p class="proto-kicker">A new Graph is on its way</p><span class="state-badge state-live"><i></i><span id="run-badge">Live</span></span></header>
-        <div class="c-focus c-run-focus">
-          <p id="run-eyebrow" class="c-eyebrow">Building requested Graph</p>
-          <h1 id="run-title" tabindex="-1">Your Graph</h1>
-          <p id="run-detail" class="c-detail">You can leave this tab. The server keeps the run alive.</p>
-          <section id="run-waiting" class="run-waiting" hidden aria-live="polite"><p id="run-state" class="run-state"></p><p id="run-progress" class="run-progress"></p><p id="run-recent" class="run-recent"></p></section>
-          <div class="c-metrics"><div><strong id="run-crawled">0</strong><span>articles crawled</span></div><div><strong id="run-discovered">0</strong><span>articles discovered</span></div></div>
-          <div class="c-actions"><span id="run-live-label" class="c-live-label">Live preview updates below</span><button id="run-retry" class="primary" type="button" hidden>Resume crawl</button></div>
-          <div id="run-preview" class="c-preview" role="region" aria-label="Interactive graph">
-            <div id="graph" class="graph c-canvas"></div>
-            <button id="graph-expand" class="graph-view-button" type="button" aria-label="Expand graph" aria-controls="run-preview" aria-expanded="false" hidden>Expand graph</button>
+        <section id="details" class="details" aria-labelledby="graph-title">
+          <div class="details-head">
+            <h1 id="graph-title" class="details-title" tabindex="-1"></h1>
+            <p id="graph-status" class="details-status" aria-live="polite"><strong id="graph-status-label"></strong> <span id="graph-status-text"></span></p>
+            <button id="graph-resume" class="landing-button details-resume" type="button" hidden>Resume</button>
+            <p id="notice" class="landing-message" data-tone="error" role="alert" hidden></p>
           </div>
-          <p id="notice" class="notice"></p>
-        </div>
-        <div id="graph-chrome" class="graph-chrome">
-          <nav id="lens" class="lens" aria-label="Color encoding">
-            <button id="lens-community" class="lens-button" type="button">Community</button>
-            <button id="lens-level" class="lens-button" type="button">Level</button>
-          </nav>
-          <aside id="legend" class="legend" aria-live="polite">
-            <p id="legend-title" class="legend-title"></p>
-            <ul id="legend-entries" class="legend-entries"></ul>
-          </aside>
-          <p id="truncation" class="truncation" role="status" hidden>
-            Node cap reached. This Graph is partial.
+          <dl class="details-facts">
+            <div><dt>Articles crawled</dt><dd id="fact-crawled"></dd></div>
+            <div><dt>Articles found</dt><dd id="fact-found"></dd></div>
+            <div><dt>Links</dt><dd id="fact-links"></dd></div>
+            <div><dt>Communities</dt><dd id="fact-communities"></dd></div>
+            <div><dt>Depth</dt><dd id="fact-depth"></dd></div>
+          </dl>
+          <div class="details-lens">
+            <div class="details-lens-row">
+              <span id="lens-label" class="landing-label">Color by</span>
+              <div id="lens" class="details-segmented" role="group" aria-labelledby="lens-label">
+                <button id="lens-community" type="button" aria-pressed="true">Community</button>
+                <button id="lens-level" type="button" aria-pressed="false">Level</button>
+              </div>
+            </div>
+            <ul id="legend" class="details-legend" aria-label="Legend"></ul>
+          </div>
+          <section id="selection" class="details-selection" aria-labelledby="selection-title" hidden>
+            <div class="selection-head">
+              <h2 id="selection-title" class="selection-title"></h2>
+              <button id="selection-close" class="selection-close" type="button" aria-label="Close article">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 L12 12 M12 4 L4 12" /></svg>
+              </button>
+            </div>
+            <dl class="selection-facts">
+              <dt>Level</dt><dd id="selection-level"></dd>
+              <dt>Links</dt><dd id="selection-links"></dd>
+              <dt id="selection-community-term">Community</dt><dd id="selection-community"><span id="selection-swatch" class="legend-swatch"></span><span id="selection-community-name"></span></dd>
+            </dl>
+            <a id="selection-link" class="details-link" target="_blank" rel="noreferrer">Open on Wikipedia</a>
+          </section>
+          <p class="details-share">
+            <button id="copy-link" class="details-link" type="button">Copy link to this graph</button>
+            <span id="copy-done" class="details-copied" role="status"></span>
           </p>
-        </div>
-        <footer class="c-footer"><span>Every run keeps its own link. You can close this tab and return later.</span><a id="run-url" href="#">Open run link</a></footer>
-      </section>
-      <button id="graph-collapse" class="graph-view-button graph-view-close" type="button" aria-label="Close expanded graph" hidden>Close</button>
+        </section>
+      </div>
 
-      <aside id="info-card" class="info-card" hidden>
-        <h2 id="card-title" class="card-title"></h2>
-        <ul class="card-facts">
-          <li id="card-level"></li>
-          <li id="card-degree"></li>
-          <li id="card-community"></li>
-        </ul>
-        <a id="card-link" class="card-link" target="_blank" rel="noreferrer"></a>
-      </aside>
-      <p id="status" class="status"></p>
+      <section class="landing-map" aria-label="Graph preview">
+        <div id="preview-graph" class="landing-graph">
+          <div id="preview-empty" class="landing-graph-empty">
+            <div class="landing-center-mark" aria-hidden="true"></div>
+            <p>Your article goes here, with the articles it links to around it</p>
+          </div>
+        </div>
+        <div class="landing-map-foot">
+          <fieldset id="launch-depth" class="landing-depth" hidden>
+            <legend class="landing-label">Depth</legend>
+            <div class="landing-segmented">
+              <label><input type="radio" name="depth" value="1" form="launch-form" /><span>1</span></label>
+              <label><input type="radio" name="depth" value="2" form="launch-form" /><span>2</span></label>
+              <label><input type="radio" name="depth" value="3" form="launch-form" checked /><span>3</span></label>
+            </div>
+            <p id="depth-help" class="landing-help" aria-live="polite"></p>
+          </fieldset>
+          <p id="preview-caption" class="landing-caption" hidden></p>
+        </div>
+      </section>
+
+      <section id="graph-map" class="graph-map" aria-label="Interactive graph">
+        <div id="graph" class="graph"></div>
+      </section>
+
+      <section id="recent" class="landing-recent" aria-labelledby="recent-heading" hidden>
+        <h2 id="recent-heading" class="landing-label">Recent searches</h2>
+        <ul id="recent-list" class="landing-recent-list"></ul>
+      </section>
     </main>
   </body>
 </html>

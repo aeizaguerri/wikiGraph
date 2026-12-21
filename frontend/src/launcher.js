@@ -1,10 +1,13 @@
-// Landing controller. The preview is best effort, so Create graph never waits
-// for it: the backend stays the authority on whether the article exists.
+// Search and create, on the landing and in the graph view's compact field.
+// The preview is best effort, so Create graph never waits for it: the backend
+// stays the authority on whether the article exists.
 //
 // Suggestion = { title, lang }
-// state.status, rendered to data-state on the landing root:
-//   empty | searching | suggestions | not-found | invalid-url
-//   | loading | ready | creating | network-error
+// One state object renders to the page root:
+//   data-state  status: empty | searching | suggestions | not-found
+//               | invalid-url | loading | ready | creating | network-error
+//   data-view   view: landing | graph
+//   data-search search: collapsed | open (the graph view's search field)
 import { createPreviewGraph } from "./preview-graph.js";
 import { readRecent, recordGraph, recordSearch } from "./recent.js";
 import { buildPreview, NotFoundError, parseSeed, preferredEdition, suggest } from "./wikipedia.js";
@@ -45,18 +48,22 @@ function browserStorage() {
   }
 }
 
-export function createLauncher(form, onLaunch) {
+const PLACEHOLDER = { landing: "Title or link", graph: "New graph from an article" };
+
+// onLaunch(values) creates a graph → { runId } | { error }.
+// onOpen(runId) shows a graph, new or from recent searches.
+export function createLauncher(form, { onLaunch, onOpen, view = "landing" }) {
   const $ = (id) => document.getElementById(id);
-  const landing = $("landing-view");
+  const root = $("app");
   const seed = $("launch-seed");
   const list = $("launch-suggestions");
   const message = $("launch-message");
   const submit = $("launch-submit");
-  const progressLine = $("launch-progress");
   const errorLine = $("launch-error");
   const previewEmpty = $("preview-empty");
   const caption = $("preview-caption");
   const depthPanel = $("launch-depth");
+  const mapFoot = depthPanel.parentElement;
   const depthHelp = $("depth-help");
   const recent = $("recent");
   const recentList = $("recent-list");
@@ -67,6 +74,8 @@ export function createLauncher(form, onLaunch) {
 
   const state = {
     status: "empty",
+    view,
+    search: "collapsed",
     depth: 3,
     query: "", // the text the message talks about
     options: [], // Suggestion[]
@@ -74,7 +83,6 @@ export function createLauncher(form, onLaunch) {
     article: null, // the Suggestion being previewed
     preview: null, // the Preview on screen
     resume: "empty", // the status a failed create returns to
-    progress: null, // { crawled, discovered }
     error: null, // the backend's answer to a failed create
   };
   let searchTimer = 0;
@@ -84,6 +92,9 @@ export function createLauncher(form, onLaunch) {
   const idle = () => (state.preview ? "ready" : "empty");
 
   function set(patch) {
+    // data-motion names the last toggle the reader made, so the column animates
+    // that change and nothing on load.
+    if (patch.search && patch.search !== state.search) root.dataset.motion = patch.search;
     Object.assign(state, patch);
     // A failed lookup must not leave the previous article's graph on screen.
     if (state.status === "not-found" || state.status === "invalid-url") {
@@ -94,9 +105,26 @@ export function createLauncher(form, onLaunch) {
     render();
   }
 
+  // The graph view keeps depth and recent searches in its column, under the
+  // field; the landing keeps depth under the preview it changes.
+  function place() {
+    if (state.view === "graph") {
+      if (depthPanel.nextElementSibling !== submit) submit.before(depthPanel);
+      if (form.nextElementSibling !== recent) form.after(recent);
+    } else {
+      if (depthPanel.parentElement !== mapFoot) mapFoot.prepend(depthPanel);
+      if (recent.parentElement !== root) root.append(recent);
+    }
+  }
+
   function render() {
-    landing.dataset.state = state.status;
-    graph.setPreview(state.preview);
+    const inGraph = state.view === "graph";
+    root.dataset.state = state.status;
+    root.dataset.view = state.view;
+    root.dataset.search = inGraph ? state.search : "collapsed";
+    seed.placeholder = PLACEHOLDER[state.view];
+    place();
+    graph.setPreview(inGraph ? null : state.preview);
 
     const open = state.status === "suggestions";
     list.hidden = !open;
@@ -122,7 +150,9 @@ export function createLauncher(form, onLaunch) {
     if (open && state.active >= 0) seed.setAttribute("aria-activedescendant", `launch-suggestion-${state.active}`);
     else seed.removeAttribute("aria-activedescendant");
 
-    const text = MESSAGE[state.status]?.(state.query) ?? "";
+    // The graph view has no preview to say it is loading.
+    const quiet = inGraph && state.status === "loading";
+    const text = quiet ? "" : MESSAGE[state.status]?.(state.query) ?? "";
     message.textContent = text;
     message.hidden = !text;
     message.dataset.tone = ERRORS.has(state.status) ? "error" : "info";
@@ -132,17 +162,13 @@ export function createLauncher(form, onLaunch) {
     submit.disabled = creating;
     form.setAttribute("aria-busy", String(creating));
     submit.textContent = creating ? "Creating graph…" : "Create graph";
-    progressLine.hidden = !state.progress;
-    progressLine.textContent = state.progress
-      ? `Crawled ${state.progress.crawled} · Discovered ${state.progress.discovered}`
-      : "";
     errorLine.hidden = !state.error;
     errorLine.textContent = state.error ?? "";
 
     const preview = state.preview;
     previewEmpty.hidden = !!preview;
     caption.hidden = !preview;
-    depthPanel.hidden = !preview;
+    depthPanel.hidden = !inGraph && !preview;
     depthHelp.textContent = DEPTH_HELP[state.depth];
     if (preview) {
       const host = `${preview.lang}.wikipedia.org`;
@@ -170,8 +196,12 @@ export function createLauncher(form, onLaunch) {
       meta.textContent = entry.runId ? `${EDITION[entry.lang]} · graph created` : EDITION[entry.lang];
       button.append(title, meta);
       button.addEventListener("click", () => {
-        if (entry.runId) window.location.assign(`/?run=${encodeURIComponent(entry.runId)}`);
-        else choose({ title: entry.title, lang: entry.lang });
+        if (entry.runId) {
+          reset();
+          onOpen(entry.runId);
+        } else {
+          choose({ title: entry.title, lang: entry.lang });
+        }
       });
       item.append(button);
       return item;
@@ -252,7 +282,48 @@ export function createLauncher(form, onLaunch) {
     return { title: parsed.title, lang: preferred };
   }
 
-  seed.addEventListener("input", onInput);
+  // In the graph view, focusing the field opens the search in place of the
+  // details. Escape, or leaving an empty field, brings the details back.
+  let quietFocus = false;
+  const openSearch = () => {
+    if (!quietFocus && state.view === "graph" && state.search !== "open") set({ search: "open" });
+  };
+  function collapse() {
+    set({ search: "collapsed" });
+    // Focus on a control that just hid would fall to the page.
+    if (document.activeElement === seed) return;
+    quietFocus = true;
+    seed.focus();
+    quietFocus = false;
+  }
+  const inSearch = (node) => form.contains(node) || recent.contains(node);
+  function closeIfIdle(target) {
+    if (state.view !== "graph" || state.search !== "open") return;
+    if (seed.value.trim() || inSearch(target)) return;
+    set({ search: "collapsed" });
+  }
+
+  seed.addEventListener("focus", openSearch);
+  seed.addEventListener("click", openSearch);
+  seed.addEventListener("input", () => {
+    openSearch();
+    onInput();
+  });
+  // Pointer first: a click on a recent search must land before the column
+  // collapses under it.
+  document.addEventListener("pointerdown", (event) => closeIfIdle(event.target));
+  form.addEventListener("focusout", (event) => {
+    if (event.relatedTarget) closeIfIdle(event.relatedTarget);
+  });
+  recent.addEventListener("focusout", (event) => {
+    if (event.relatedTarget) closeIfIdle(event.relatedTarget);
+  });
+  const escape = (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (state.view === "graph" && state.search === "open") collapse();
+  };
+  form.addEventListener("keydown", escape);
+  recent.addEventListener("keydown", escape);
   seed.addEventListener("keydown", (event) => {
     if (state.status !== "suggestions") return;
     const n = state.options.length;
@@ -266,6 +337,7 @@ export function createLauncher(form, onLaunch) {
       event.preventDefault();
       choose(state.options[state.active]);
     } else if (event.key === "Escape") {
+      event.preventDefault();
       set({ status: idle(), options: [], active: -1 });
     }
   });
@@ -298,33 +370,27 @@ export function createLauncher(form, onLaunch) {
     const { title, lang } = target(parsed);
     const resume = state.status === "searching" || state.status === "suggestions" ? idle() : state.status;
     // The lock renders immediately: a double submit can't create two graphs.
-    set({ status: "creating", resume, options: [], active: -1, error: null, progress: null });
+    set({ status: "creating", resume, options: [], active: -1, error: null });
     try {
       const outcome = await onLaunch({ seed: seed.value.trim(), depth: state.depth, language: lang, nodeCap: DEFAULT_CAP });
       if (outcome.error) return set({ status: resume, error: outcome.error });
       recordGraph(storage, { title, lang, runId: outcome.runId });
-      set({ progress: { crawled: 0, discovered: 0 } });
+      reset();
+      onOpen(outcome.runId);
     } catch (error) {
       set({ status: resume, error: `The request failed (${error.message})` });
     }
   });
 
-  function updateProgress(data) {
-    set({ progress: data });
-  }
-
-  // Failures surface in the form and release it for another try.
-  function fail(text) {
-    set({ status: state.resume, progress: null, error: text });
-  }
-
-  // Completion resets the form for the next graph.
-  function complete() {
+  // A graph on screen: the search folds back into its field, empty.
+  function reset() {
+    cancelSearch();
+    previewAbort?.abort();
     seed.value = "";
-    set({ status: "empty", query: "", preview: null, article: null, progress: null, error: null });
+    set({ status: "empty", view: "graph", search: "collapsed", query: "", options: [], active: -1, preview: null, article: null, error: null });
   }
 
   graph.setDepth(state.depth);
   render();
-  return { open: () => seed.focus(), close() {}, updateProgress, fail, complete };
+  return { showGraph: () => set({ view: "graph", search: "collapsed" }) };
 }

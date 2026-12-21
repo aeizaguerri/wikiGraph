@@ -3,7 +3,7 @@
   "private": true,
   "version": "2.0.0",
   "type": "module",
-  "description": "The wikiGraph v2 graph view: full-screen dark canvas over the crawl API.",
+  "description": "The wikiGraph page: landing search and the graph view over the crawl API.",
   "scripts": {
     "build": "vite build",
     "test": "node --test tests/unit/*.test.js"

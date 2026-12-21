@@ -1,13 +1,13 @@
 # Launch a crawl
 
-A user enters a Wikipedia article title or URL, sees a live preview of the article and its links (fetched from Wikipedia by the browser), may pick depth (1–3, default 3) under the preview, and chooses `Create graph`. The edition is automatic: a pasted link carries it, a picked suggestion carries it, anything else uses the browser language. The page switches to a live run view with crawled/discovered counters. When the crawl completes, the badge reads `Ready` and the directed graph is drawn on the canvas. Invalid seeds are rejected inline and the form stays usable.
+A user enters a Wikipedia article title or URL, sees a live preview of the article and its links (fetched from Wikipedia by the browser), may pick depth (1–3, default 3) under the preview, and chooses `Create graph`. The edition is automatic: a pasted link carries it, a picked suggestion carries it, anything else uses the browser language. The same page switches to the graph view: a details column with the title, one status line (`Building · N crawled · M found`) and the graph's facts, and the graph drawing itself beside it. When the crawl completes, the status reads `Ready` and communities appear. Invalid seeds are rejected inline and the form stays usable.
 
 ## Sub-features
 
 - `launch-title` launches from an article title.
 - `launch-url` launches from a pasted `https://<es|en>.wikipedia.org/wiki/...` URL.
 - `launch-options` posts the depth control's value and the automatic edition.
-- `launch-progress` shows the live run view with `?run=<id>` in the URL and live counters.
+- `launch-progress` shows the graph view in place with `?run=<id>` in the URL and live counts in the details column.
 - `launch-complete` draws the completed graph, and the UI counters match the API.
 - `launch-reject` shows an inline alert for a missing article or a non-article namespace, and the form is released. A link that is not an es/en article is blocked in the browser.
 - `launch-api` creates a run with `POST /api/runs`, including a custom `nodeCap`, and the graph is truncated when the cap is hit.
@@ -24,7 +24,7 @@ Preconditions:
 - The baseline from `README.md` holds.
 - Fewer than 5 launches from this IP in the last minute.
 
-- **Title launch.** Run `$W journey launch --seed "Apache Spark" --language es --depth 1`. The depth control is checked, the POST carries the depth and edition, `POST /api/runs` returns 201, the URL gains `?run=<id>`, the badge reaches `Ready`, `#run-crawled`/`#run-discovered` equal the API's `crawled`/`discovered`, the canvas node count equals `/graph` nodes, there are no dangling edges and exactly one `isSeed` node, and `#run-title` shows the seed.
+- **Title launch.** Run `$W journey launch --seed "Apache Spark" --language es --depth 1`. The depth control is checked, the POST carries the depth and edition, `POST /api/runs` returns 201, the URL gains `?run=<id>`, `#graph-status-label` reaches `Ready`, `#fact-crawled`/`#fact-found`/`#fact-links` equal the API's `crawled`/`discovered`/edge count, the canvas node count equals `/graph` nodes, there are no dangling edges and exactly one `isSeed` node, and `#graph-title` shows the seed.
 - **URL launch, other edition.** Run `$W journey launch --seed "https://en.wikipedia.org/wiki/Graph_theory" --language en`. The checks are the same as for a title launch, and `run-state.json` has `"language": "en"`.
 - **Rejections.** Run `$W journey launch-errors`. These are rejected with 4xx and an inline `alert`, the textbox is re-enabled and the URL gets no `run=`:
   - `Zzqxv nonexistent article 8841` (404 `missing_article`)

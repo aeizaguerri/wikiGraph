@@ -79,7 +79,7 @@ async def camera_state(page: Any) -> dict[str, float]:
 async def test_boot_renders_the_completed_graph(
     stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
 ) -> None:
-    """A real crawl's Graph renders as nodes and edges on the dark canvas."""
+    """A real crawl's Graph renders as nodes and edges on the paper canvas."""
     populate(stub)
     run_id = await completed_run(stub, view_server, seed="Ana", depth=2)
     await browser_page.goto(view_url(view_server, run_id))
@@ -177,7 +177,8 @@ async def test_failed_run_shows_the_honest_error_at_boot(
 
     await browser_page.goto(view_url(view_server, run_id))
     await browser_page.wait_for_function(
-        "message => document.getElementById('notice').textContent === message",
+        "message => document.getElementById('graph-status').textContent.includes(message)",
         arg=message,
         timeout=BOOT_TIMEOUT,
     )
+    assert await browser_page.text_content("#graph-status-label") == "Failed"
