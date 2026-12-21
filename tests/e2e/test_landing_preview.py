@@ -10,7 +10,7 @@ from tests.support.browser import BOOT_TIMEOUT
 from tests.support.mediawiki import FakeMediaWiki
 from tests.support.wikipedia import BrowserWikipedia
 
-LANDING_STATE = "document.getElementById('landing-view').dataset.state"
+LANDING_STATE = "document.getElementById('app').dataset.state"
 SHOWN_NODES = "svg.wg-graph .wg-node[aria-hidden='false']"
 
 
@@ -172,4 +172,8 @@ async def test_a_created_graph_reopens_from_recent_searches(
     await browser_page.wait_for_function(
         "(id) => new URL(location.href).searchParams.get('run') === id", arg=run_id, timeout=BOOT_TIMEOUT
     )
-    await browser_page.wait_for_function("() => !document.getElementById('run-view').hidden", timeout=BOOT_TIMEOUT)
+    await browser_page.wait_for_function(
+        "() => document.getElementById('app').dataset.view === 'graph' && window.__wikigraph?.graph.hasNode('Historia')",
+        timeout=BOOT_TIMEOUT,
+    )
+    assert await browser_page.text_content("#graph-title") == "Historia"

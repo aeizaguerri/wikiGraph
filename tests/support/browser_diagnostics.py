@@ -41,7 +41,7 @@ class GraphClickDiagnostics:
         payload["browser_errors"] = [message[:500] for message in self.errors[:30]]
         try:
             payload["final_page"] = await page.evaluate("""() => ({
-              cardTitle: document.getElementById('card-title')?.textContent ?? null,
+              selectedTitle: document.getElementById('selection-title')?.textContent ?? null,
               selected: window.__wikigraph?.getSelected?.() ?? null,
               activeElement: document.activeElement?.id ?? null,
               viewport: {width: innerWidth, height: innerHeight}

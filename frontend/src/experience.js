@@ -4,6 +4,11 @@ import forceAtlas2 from "graphology-layout-forceatlas2";
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import ForceSupervisor from "graphology-layout-force/worker";
 import {
+  DIM_EDGE_COLOR,
+  EDGE_COLOR,
+  LABEL_COLOR,
+  PAPER_COLOR,
+  SPOT_EDGE_COLOR,
   communityColor,
   communityNames,
   legendData,
@@ -22,9 +27,8 @@ export {
   wikipediaUrl,
 } from "./graph-style.js";
 
-const EDGE_COLOR = "#313d5b";
-const LABEL_COLOR = "#dce4f4";
 const ZOOM_THRESHOLD = 6;
+const LABEL_FONT = '"Barlow", system-ui, sans-serif';
 
 // Physics contract (ticket 08): settle once (worker FA2), then STATIC at rest.
 // Real topology changes and the first real drag movement trigger a bounded
@@ -33,12 +37,9 @@ const SETTLE_MS = 6000;
 const DECAY_MS = 1500;
 const DRAG_TRIGGER_PX = 5;
 
-// Spotlight (ticket 09): hover previews, click pins. Incident edges render
-// muted steel at base thickness (judged on hubs to avoid glare); everything
-// else dims to near-invisibility against the #0d1220 canvas.
-const SPOT_EDGE_COLOR = "#8fa4c0";
+// Spotlight (ticket 09): hover previews, click pins. Incident edges darken
+// at base thickness; everything else fades toward the paper.
 const SPOT_EDGE_SIZE = 1;
-const DIM_EDGE_COLOR = "#12182a";
 const REHEAT_SETTINGS = {
   attraction: 0.0002,
   repulsion: 0.06,
@@ -56,6 +57,30 @@ function mulberry32(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+// Labels sit on a paper halo, like the landing preview. A highlighted node
+// gets an ink ring instead of sigma's default white box and shadow.
+function drawLabel(context, data, settings) {
+  if (!data.label) return;
+  context.font = `${settings.labelWeight} ${settings.labelSize}px ${settings.labelFont}`;
+  const x = data.x + data.size + 3;
+  const y = data.y + settings.labelSize / 3;
+  context.lineJoin = "round";
+  context.lineWidth = 4;
+  context.strokeStyle = PAPER_COLOR;
+  context.strokeText(data.label, x, y);
+  context.fillStyle = LABEL_COLOR;
+  context.fillText(data.label, x, y);
+}
+
+function drawHover(context, data, settings) {
+  context.beginPath();
+  context.arc(data.x, data.y, data.size + 2, 0, Math.PI * 2);
+  context.lineWidth = 1.5;
+  context.strokeStyle = LABEL_COLOR;
+  context.stroke();
+  drawLabel(context, data, settings);
 }
 
 function toGraph(graphPayload) {
@@ -155,7 +180,11 @@ export function createExperience(graphPayload, container, options = {}) {
     nodeReducer,
     edgeReducer,
     labelColor: { color: LABEL_COLOR },
+    labelFont: LABEL_FONT,
+    labelWeight: "500",
     labelRenderedSizeThreshold: ZOOM_THRESHOLD,
+    defaultDrawNodeLabel: drawLabel,
+    defaultDrawNodeHover: drawHover,
   });
   // Resizing clears canvas buffers; schedule a render even when physics is static.
   const resizeObserver = new ResizeObserver(() => sigma.scheduleRefresh());
@@ -413,6 +442,12 @@ export function createExperience(graphPayload, container, options = {}) {
     getSelected: () => pinnedNode,
     getLens,
     setLens,
+    clearSelection() {
+      if (!pinnedNode) return;
+      pinnedNode = null;
+      setSpotlight(hoverNode);
+      onSelection(null);
+    },
     legendData: () => legendData(lens, graph.mapNodes((_, attrs) => attrs), names),
     destroy() {
       releaseTouch();

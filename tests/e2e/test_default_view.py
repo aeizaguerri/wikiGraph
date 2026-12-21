@@ -1,4 +1,5 @@
-"""Ticket 13: the assembled v2 experience replaces the v1 served view."""
+"""A capped graph's details column: the partial status, the lens and the
+legend stay inside the viewport and off the graph at phone and desktop widths."""
 
 from __future__ import annotations
 
@@ -6,12 +7,28 @@ from typing import Any
 
 import httpx
 
-from tests.support.browser import BOOT_TIMEOUT, view_url
+from tests.support.browser import BOOT_TIMEOUT, GRAPH_READY_JS, view_url
 from tests.support.api import create_run
 from tests.support.mediawiki import FakeMediaWiki
 
+LAYOUT_JS = """() => {
+  const rect = id => {
+    const {left, top, right, bottom} = document.getElementById(id).getBoundingClientRect();
+    return {left, top, right, bottom};
+  };
+  return {
+    status: rect('graph-status'), lens: rect('lens'), legend: rect('legend'), graph: rect('graph-map'),
+    viewport: {width: innerWidth, height: innerHeight},
+    scrollWidth: document.documentElement.scrollWidth,
+  };
+}"""
 
-async def test_capped_graph_chrome_does_not_collide_and_legend_is_expanded_only(
+
+def overlaps(a: dict[str, float], b: dict[str, float]) -> bool:
+    return a["left"] < b["right"] and a["right"] > b["left"] and a["top"] < b["bottom"] and a["bottom"] > b["top"]
+
+
+async def test_capped_graph_details_stay_in_view_and_off_the_graph(
     stub: FakeMediaWiki, view_server: httpx.AsyncClient, browser_page: Any
 ) -> None:
     stub.add_page("Seed", [(0, "A"), (0, "B"), (0, "C")])
@@ -22,84 +39,15 @@ async def test_capped_graph_chrome_does_not_collide_and_legend_is_expanded_only(
     for width, height in ((320, 740), (393, 852), (1280, 800)):
         await browser_page.set_viewport_size({"width": width, "height": height})
         await browser_page.goto(view_url(view_server, run_id))
-        await browser_page.wait_for_function(
-            "() => window.__wikigraph && !document.getElementById('truncation').hidden",
-            timeout=BOOT_TIMEOUT,
-        )
-        await browser_page.wait_for_function(
-            "() => ['settling', 're-heating', 'static'].includes(window.__wikigraph?.getState())",
-            timeout=BOOT_TIMEOUT,
-        )
-        assert "node cap" in (await browser_page.text_content("#truncation")).lower()
+        await browser_page.wait_for_function(f"() => window.__wikigraph && {GRAPH_READY_JS}", timeout=BOOT_TIMEOUT)
+        assert "partial, node cap reached" in await browser_page.text_content("#graph-status")
 
-        for lens_id in ("lens-community", "lens-level"):
-            if lens_id == "lens-level":
-                await browser_page.click("#lens-level")
-            else:
-                await browser_page.click("#lens-community")
-
-            collapsed = await browser_page.evaluate("""() => {
-              const rect = selector => {
-                const {left, top, right, bottom} = document.querySelector(selector).getBoundingClientRect();
-                return {left, top, right, bottom};
-              };
-              return {
-                lens: rect('#lens'), warning: rect('#truncation'),
-                header: rect('#run-view .c-header'), status: rect('#status'),
-                viewport: {width: innerWidth, height: innerHeight},
-              };
-            }""")
-            assert collapsed["lens"]["right"] <= collapsed["viewport"]["width"]
-            assert collapsed["warning"]["left"] >= 0
-            assert collapsed["warning"]["right"] <= collapsed["viewport"]["width"]
-            for overlay in ("lens", "warning"):
-                for target in ("header", "status"):
-                    a, b = collapsed[overlay], collapsed[target]
-                    assert not (
-                        a["left"] < b["right"] and a["right"] > b["left"]
-                        and a["top"] < b["bottom"] and a["bottom"] > b["top"]
-                    ), f"{overlay} overlaps {target} at {width}px: {collapsed}"
-            a, b = collapsed["lens"], collapsed["warning"]
-            assert not (
-                a["left"] < b["right"] and a["right"] > b["left"]
-                and a["top"] < b["bottom"] and a["bottom"] > b["top"]
-            ), f"lens overlaps partial-graph warning at {width}px: {collapsed}"
-            assert not await browser_page.locator("#legend").is_visible(), (
-                width,
-                "legend must be hidden while the graph is collapsed",
-            )
-
-            await browser_page.click("#graph-expand")
-            assert await browser_page.locator("#legend").is_visible()
-            expanded = await browser_page.evaluate("""() => {
-              const rect = selector => {
-                const {left, top, right, bottom} = document.querySelector(selector).getBoundingClientRect();
-                return {left, top, right, bottom};
-              };
-              return {lens: rect('#lens'), warning: rect('#truncation'),
-                legend: rect('#legend'), status: rect('#status'), close: rect('#graph-collapse'),
-                viewport: {width: innerWidth, height: innerHeight}};
-            }""")
-            for name in ("lens", "warning", "legend"):
-                box = expanded[name]
-                assert 0 <= box["left"] <= box["right"] <= expanded["viewport"]["width"]
-                assert 0 <= box["top"] <= box["bottom"] <= expanded["viewport"]["height"]
-            for index, first in enumerate(("lens", "warning", "legend")):
-                for second in ("lens", "warning", "legend")[index + 1 :]:
-                    a, b = expanded[first], expanded[second]
-                    assert not (
-                        a["left"] < b["right"] and a["right"] > b["left"]
-                        and a["top"] < b["bottom"] and a["bottom"] > b["top"]
-                    ), f"expanded {first} overlaps {second} at {width}px: {expanded}"
-            for target in ("lens", "warning", "legend", "close"):
-                a, b = expanded["status"], expanded[target]
-                assert not (
-                    a["left"] < b["right"] and a["right"] > b["left"]
-                    and a["top"] < b["bottom"] and a["bottom"] > b["top"]
-                ), f"expanded status overlaps {target} at {width}px: {expanded}"
-            await browser_page.get_by_role("button", name="Close expanded graph").click()
-            assert not await browser_page.locator("#legend").is_visible()
-            await browser_page.click("#graph-expand")
-            await browser_page.keyboard.press("Escape")
-            assert not await browser_page.locator("#legend").is_visible()
+        for lens_id in ("lens-level", "lens-community"):
+            await browser_page.click(f"#{lens_id}")
             assert await browser_page.get_attribute(f"#{lens_id}", "aria-pressed") == "true"
+            layout = await browser_page.evaluate(LAYOUT_JS)
+            assert layout["scrollWidth"] <= layout["viewport"]["width"], (width, layout)
+            for name in ("status", "lens", "legend"):
+                box = layout[name]
+                assert 0 <= box["left"] <= box["right"] <= layout["viewport"]["width"], (width, name, layout)
+                assert not overlaps(box, layout["graph"]), f"{name} overlaps the graph at {width}px: {layout}"

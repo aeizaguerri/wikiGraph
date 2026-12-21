@@ -9,6 +9,9 @@ import httpx
 from tests.support.api import collect_events, create_run
 
 BOOT_TIMEOUT = 10_000
+# The graph view's details column: its status line names the graph's state.
+STATUS_LABEL_JS = "document.getElementById('graph-status-label').textContent"
+GRAPH_READY_JS = f"{STATUS_LABEL_JS} === 'Ready'"
 
 
 def view_url(client: httpx.AsyncClient, run_id: str) -> str:

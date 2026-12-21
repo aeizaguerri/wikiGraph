@@ -1,6 +1,6 @@
 """Browser regression for live graph stability through completion."""
 
-from tests.support.browser import BOOT_TIMEOUT, view_url
+from tests.support.browser import BOOT_TIMEOUT, GRAPH_READY_JS, view_url
 from tests.support.api import create_run
 from tests.support.graph import NODE_POS_JS, POSITIONS_JS, page_decay, wait_static
 
@@ -31,7 +31,7 @@ async def test_live_preview_keeps_canvas_and_camera_through_completion(
     camera = await browser_page.evaluate("() => window.__wikigraph.sigma.getCamera().getState()")
     gate.set()
     await browser_page.wait_for_function(
-        "() => document.getElementById('run-waiting').hidden && window.__wikigraph.graph.hasNode('New neighbour')",
+        f"() => {GRAPH_READY_JS} && window.__wikigraph.graph.hasNode('New neighbour')",
         timeout=BOOT_TIMEOUT,
     )
     assert await browser_page.evaluate("() => window.__wikigraph === window.originalExperience")

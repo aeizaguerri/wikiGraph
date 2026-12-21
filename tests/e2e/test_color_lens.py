@@ -16,18 +16,20 @@ import httpx
 
 from tests.support.browser import BOOT_TIMEOUT, boot_view, completed_run
 from tests.support.api import fetch_graph
-from tests.support.graph import wait_static
+from tests.support.graph import community_names, wait_static
 from tests.support.mediawiki import FakeMediaWiki
 
-# The pinned lens contract, mirrored from frontend/src/experience.js:
-# the community palette (ticket 07) and a 4-step level ladder for the
-# depth range 0-3; levels beyond the ladder render neutral gray.
+# The pinned lens contract, mirrored from frontend/src/graph-style.js:
+# the paper community palette (ticket 07) and a 4-step level ladder for the
+# depth range 0-3; levels beyond the ladder render neutral. The seed article
+# keeps the accent under every lens.
 PALETTE = [
-    "#d65151", "#51d678", "#9f51d6", "#d6c651", "#51c0d6", "#d65199",
-    "#73d651", "#5751d6", "#d67e51", "#51d6a5", "#cb51d6", "#bad651",
+    "#1F6FB2", "#B4530F", "#0F7B6C", "#6B4FB8", "#8A6A00", "#00728F",
+    "#B33A3A", "#3D7A1F", "#2F4FA0", "#A0632B", "#2E9A6E", "#8F6E4A",
 ]
-NEUTRAL = "#808080"
-LEVEL_LADDER = ["#f2f6ff", "#a9c3ea", "#5f83ad", "#3a5372"]
+NEUTRAL = "#8C99A5"
+SEED = "#C0267E"
+LEVEL_LADDER = [SEED, "#17324D", "#5E7183", "#9FB3C2"]
 COLOR_TOLERANCE = 3
 
 SAMPLE_NODES_JS = """
@@ -53,6 +55,7 @@ SAMPLE_NODES_JS = """
       samples.push({
         node,
         level: attrs.level,
+        isSeed: attrs.isSeed,
         communityId: attrs.communityId,
         x,
         y,
@@ -81,8 +84,10 @@ def matches(rendered: list[int], expected: tuple[int, ...]) -> bool:
     )
 
 
-def community_color(community_id: int) -> str:
-    return PALETTE[community_id] if community_id < len(PALETTE) else NEUTRAL
+def community_color(sample: dict[str, Any]) -> str:
+    if sample["isSeed"]:
+        return SEED
+    return PALETTE[sample["communityId"]] if sample["communityId"] < len(PALETTE) else NEUTRAL
 
 
 def level_color(level: int) -> str:
@@ -123,8 +128,10 @@ async def test_lens_repaints_live_and_is_restored_from_the_url(
     await boot_view(browser_page, view_server, run_id)
     await wait_static(browser_page)
     assert "color=community" in browser_page.url
-    await assert_paint(browser_page, lambda s: community_color(s["communityId"]))
-    assert await browser_page.text_content("#legend-title") == "Color = community"
+    await assert_paint(browser_page, community_color)
+    names = community_names(graph)
+    legend = await browser_page.locator("#legend li").all_inner_texts()
+    assert [row.split("\n")[0] for row in legend] == [names[i] for i in sorted(names)]
 
     before = {s["node"]: (s["x"], s["y"]) for s in await sampled_nodes(browser_page)}
     await browser_page.click("#lens-level")
@@ -133,7 +140,8 @@ async def test_lens_repaints_live_and_is_restored_from_the_url(
     after = {s["node"]: (s["x"], s["y"]) for s in await sampled_nodes(browser_page)}
     assert after == before, "the lens switch must not re-layout"
     assert "color=level" in browser_page.url
-    assert await browser_page.text_content("#legend-title") == "Color = level"
+    legend = await browser_page.locator("#legend li").all_inner_texts()
+    assert [row.split("\n")[0] for row in legend] == ["Level 0", "Level 1", "Level 2"]
 
     await browser_page.reload()
     await browser_page.wait_for_function("() => window.__wikigraph", timeout=BOOT_TIMEOUT)
