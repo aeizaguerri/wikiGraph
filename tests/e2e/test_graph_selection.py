@@ -19,7 +19,8 @@ from typing import Any
 import httpx
 
 from tests.support.browser import boot_view, completed_run
-from tests.support.graph import NODE_POS_JS, POSITIONS_JS, populate, wait_static
+from tests.support.api import fetch_graph
+from tests.support.graph import NODE_POS_JS, POSITIONS_JS, community_names, populate, wait_static
 from tests.support.mediawiki import FakeMediaWiki
 
 STATE_SPOTLIGHT_JS = "() => window.__wikigraph.getSpotlight()"
@@ -107,7 +108,9 @@ async def test_hover_previews_click_pins_card_and_backdrop_deselects(
     assert card["title"] == "Ana"
     assert card["facts"]["level"] == "Level 0"
     assert card["facts"]["degree"] == "5 links"
-    assert card["facts"]["community"].startswith("Community ")
+    graph = await fetch_graph(view_server, run_id)
+    ana = next(n for n in graph["nodes"] if n["title"] == "Ana")
+    assert card["facts"]["community"] == community_names(graph)[ana["communityId"]]
     assert card["link"] == "https://es.wikipedia.org/wiki/Ana"
 
     # Keep the two clicks more than 300 ms apart: within Sigma's double-click

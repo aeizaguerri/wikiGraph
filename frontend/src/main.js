@@ -252,7 +252,7 @@ function mountExperience(graphPayload) {
         cardTitle.textContent = info.title;
         cardLevel.textContent = `Level ${info.level}`;
         cardDegree.textContent = `${info.degree} links`;
-        cardCommunity.textContent = `Community ${info.communityId}`;
+        cardCommunity.textContent = info.communityName;
         cardLink.href = info.url;
         cardLink.textContent = "Open on Wikipedia";
         infoCard.hidden = false;

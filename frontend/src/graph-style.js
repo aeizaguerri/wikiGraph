@@ -69,30 +69,57 @@ export function nodeAppearance(data, lens, focus) {
   return res;
 }
 
-// One entry per distinct encoded value, sorted ascending. Community ids past
-// the 12-hue palette fold into one gray bucket: a swatch per gray id would
-// map one color to many meanings.
-export function legendData(lens, nodes) {
-  const entries = (attr, colorOf, labelOf) =>
-    [...new Set(nodes.map((node) => node[attr]))]
-      .sort((a, b) => a - b)
-      .map((value) => ({ value, label: labelOf(value), color: colorOf(value) }));
+// A community is named after its central article: the member with the most
+// links inside the graph. Ties go to the lower level, then the earlier title.
+// nodes: [{ title, level, communityId }], edges: [{ source, target }]
+// → Map<communityId, title>
+export function communityNames(nodes, edges) {
+  const degree = new Map();
+  for (const { source, target } of edges) {
+    degree.set(source, (degree.get(source) ?? 0) + 1);
+    degree.set(target, (degree.get(target) ?? 0) + 1);
+  }
+  const central = new Map();
+  for (const node of nodes) {
+    const best = central.get(node.communityId);
+    if (!best || outranks(node, best, degree)) central.set(node.communityId, node);
+  }
+  return new Map([...central].map(([id, node]) => [id, node.title]));
+}
+
+function outranks(a, b, degree) {
+  const byDegree = (degree.get(a.title) ?? 0) - (degree.get(b.title) ?? 0);
+  if (byDegree) return byDegree > 0;
+  if (a.level !== b.level) return a.level < b.level;
+  return a.title < b.title;
+}
+
+// One entry per distinct encoded value, sorted ascending, with how many
+// nodes carry it. Community ids past the 12-hue palette fold into one gray
+// entry: a swatch per gray id would map one color to many meanings.
+export function legendData(lens, nodes, names = new Map()) {
+  const counts = (attr) => {
+    const tally = new Map();
+    for (const node of nodes) tally.set(node[attr], (tally.get(node[attr]) ?? 0) + 1);
+    return [...tally].sort(([a], [b]) => a - b);
+  };
   if (lens === "level") {
     return {
       encoding: "level",
       title: "Color = level",
-      entries: entries("level", levelColor, (level) => `Level ${level}`)
-        .map(({ label, color }) => ({ label, color })),
+      entries: counts("level").map(([level, count]) => ({ label: `Level ${level}`, color: levelColor(level), count })),
     };
   }
-  const all = entries("communityId", communityColor, (id) => `Community ${id}`);
-  const inPalette = all.filter((entry) => entry.value < COMMUNITY_PALETTE.length);
-  const grayCount = all.length - inPalette.length;
-  const shown = inPalette.map(({ label, color }) => ({ label, color }));
-  if (grayCount > 0) {
+  const all = counts("communityId");
+  const shown = all
+    .filter(([id]) => id < COMMUNITY_PALETTE.length)
+    .map(([id, count]) => ({ label: names.get(id) ?? `Community ${id}`, color: communityColor(id), count }));
+  const rest = all.filter(([id]) => id >= COMMUNITY_PALETTE.length);
+  if (rest.length) {
     shown.push({
-      label: grayCount === 1 ? "Larger communities (gray)" : `Larger communities ×${grayCount} (gray)`,
+      label: "Other communities",
       color: NEUTRAL_COLOR,
+      count: rest.reduce((sum, [, count]) => sum + count, 0),
     });
   }
   return { encoding: "community", title: "Color = community", entries: shown };

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { clampCap } from "../../src/launcher.js";
 import {
   communityColor,
+  communityNames,
   legendData,
   levelColor,
   nodeAppearance,
@@ -87,37 +88,64 @@ test("nodeAppearance lets the spotlight own the canvas", () => {
   assert.equal(nodeAppearance(node(), "level", "focus").label, "A");
 });
 
-test("legendData lists the communities present, in id order, with their hues", () => {
+test("legendData lists the communities present, in id order, named and counted", () => {
   const nodes = [{ communityId: 10, level: 1 }, { communityId: 2, level: 0 }, { communityId: 10, level: 2 }];
-  assert.deepEqual(legendData("community", nodes), {
+  assert.deepEqual(legendData("community", nodes, new Map([[10, "Barroco"]])), {
     encoding: "community",
     title: "Color = community",
     entries: [
-      { label: "Community 2", color: "#9f51d6" },
-      { label: "Community 10", color: "#cb51d6" },
+      { label: "Community 2", color: "#9f51d6", count: 1 },
+      { label: "Barroco", color: "#cb51d6", count: 2 },
     ],
   });
 });
 
-test("legendData folds community ids past the palette into one gray entry", () => {
+test("legendData folds community ids past the palette into one Other communities entry", () => {
   const ids = (count) => Array.from({ length: count }, (_, communityId) => ({ communityId, level: 0 }));
   const thirteen = legendData("community", ids(13)).entries;
   assert.equal(thirteen.length, 13);
-  assert.deepEqual(thirteen.at(-1), { label: "Larger communities (gray)", color: "#808080" });
-  assert.deepEqual(
-    legendData("community", ids(15)).entries.at(-1),
-    { label: "Larger communities ×3 (gray)", color: "#808080" },
-  );
+  assert.deepEqual(thirteen.at(-1), { label: "Other communities", color: "#808080", count: 1 });
+  const fifteen = legendData("community", ids(15)).entries;
+  assert.equal(fifteen.length, 13);
+  assert.deepEqual(fifteen.at(-1), { label: "Other communities", color: "#808080", count: 3 });
 });
 
 test("legendData shows only the levels the run reached", () => {
-  const nodes = [{ communityId: 0, level: 1 }, { communityId: 0, level: 0 }];
+  const nodes = [{ communityId: 0, level: 1 }, { communityId: 0, level: 0 }, { communityId: 0, level: 1 }];
   assert.deepEqual(legendData("level", nodes), {
     encoding: "level",
     title: "Color = level",
     entries: [
-      { label: "Level 0", color: "#f2f6ff" },
-      { label: "Level 1", color: "#a9c3ea" },
+      { label: "Level 0", color: "#f2f6ff", count: 1 },
+      { label: "Level 1", color: "#a9c3ea", count: 2 },
     ],
   });
+});
+
+const article = (title, communityId, level = 1) => ({ title, communityId, level });
+const link = (source, target) => ({ source, target });
+
+test("communityNames names each community after its most linked member", () => {
+  const nodes = [
+    article("Mesa", 0, 0), article("Barroco", 1), article("Rococó", 1, 2), article("Silla", 0),
+  ];
+  const edges = [
+    link("Mesa", "Barroco"), link("Mesa", "Silla"), link("Barroco", "Rococó"), link("Rococó", "Barroco"),
+  ];
+  assert.deepEqual(communityNames(nodes, edges), new Map([[0, "Mesa"], [1, "Barroco"]]));
+});
+
+test("communityNames counts links in both directions and does not favor the seed", () => {
+  const nodes = [article("Mesa", 0, 0), article("Madera", 0), article("Roble", 0, 2)];
+  const edges = [link("Mesa", "Madera"), link("Roble", "Madera")];
+  assert.equal(communityNames(nodes, edges).get(0), "Madera");
+});
+
+test("communityNames breaks degree ties by lower level, then by title", () => {
+  const byLevel = [article("Zeta", 0, 1), article("Alfa", 0, 2)];
+  assert.equal(communityNames(byLevel, [link("Zeta", "Alfa")]).get(0), "Zeta");
+  const byTitle = [article("Zeta", 0, 1), article("Alfa", 0, 1)];
+  assert.equal(communityNames(byTitle, [link("Zeta", "Alfa")]).get(0), "Alfa");
+  const isolated = [article("Beta", 3, 2), article("Gamma", 3, 2)];
+  assert.equal(communityNames(isolated, []).get(3), "Beta");
 });

@@ -5,6 +5,7 @@ import FA2Layout from "graphology-layout-forceatlas2/worker";
 import ForceSupervisor from "graphology-layout-force/worker";
 import {
   communityColor,
+  communityNames,
   legendData,
   levelColor,
   nodeAppearance,
@@ -89,6 +90,7 @@ export function createExperience(graphPayload, container, options = {}) {
   // and edge reducers below are driven entirely by `spotlightNode`.
   let language = graphPayload.language ?? "es";
   let payloadSignature = JSON.stringify(graphPayload);
+  let names = communityNames(graphPayload.nodes, graphPayload.edges);
   const onSelection = options.onSelection ?? (() => {});
   let spotlightNode = null;
   let pinnedNode = null;
@@ -125,6 +127,8 @@ export function createExperience(graphPayload, container, options = {}) {
       level: graph.getNodeAttribute(node, "level"),
       degree: graph.degree(node),
       communityId: graph.getNodeAttribute(node, "communityId"),
+      communityName: names.get(graph.getNodeAttribute(node, "communityId")),
+      communityColor: graph.getNodeAttribute(node, "communityColor"),
       url: wikipediaUrl(language, node),
     };
   }
@@ -355,6 +359,7 @@ export function createExperience(graphPayload, container, options = {}) {
     if (signature === payloadSignature) return;
     const next = toGraph(nextPayload);
     language = nextPayload.language ?? "es";
+    names = communityNames(nextPayload.nodes, nextPayload.edges);
     // Reconcile in place: Sigma and its camera survive, as do existing positions.
     let topologyChanged = false;
     for (const node of graph.nodes()) {
@@ -408,7 +413,7 @@ export function createExperience(graphPayload, container, options = {}) {
     getSelected: () => pinnedNode,
     getLens,
     setLens,
-    legendData: () => legendData(lens, graph.mapNodes((_, attrs) => attrs)),
+    legendData: () => legendData(lens, graph.mapNodes((_, attrs) => attrs), names),
     destroy() {
       releaseTouch();
       clearTimeout(settleTimer);
