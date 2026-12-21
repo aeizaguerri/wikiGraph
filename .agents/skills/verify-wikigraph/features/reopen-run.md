@@ -20,7 +20,7 @@ Preconditions:
 
 - The baseline holds. You have a completed run id from `$W journey launch` (`run-id.txt`), or let the journey create one through the API.
 
-- **Reopen with lens.** Run `$W journey reopen --run $RUN`. It opens `/?run=$RUN&color=level`. `#stage.graph-complete` appears, the canvas node count equals `/graph` nodes, `getLens()` is `level`, `#lens-level` is `aria-pressed=true` and the badge is `Ready`.
+- **Reopen with lens.** Run `$W journey reopen --run $RUN`. It opens `/?run=$RUN&color=level`. `#graph-status-label` reads `Ready`, the canvas node count equals `/graph` nodes, `getLens()` is `level`, `#lens-level` is `aria-pressed=true` and the status is `Ready`.
 - **Unknown run.** The same journey then opens `/?run=00000000-0000-4000-8000-000000000000`. `#notice` reads `No crawl run with that identifier.`
 - **Footer link.** This step is manual. After the reopen, read `#run-url`'s `href` and check that it equals `page.url`.
 - **Proof.** `01-reopened.png`/`.aria.txt` and `02-unknown-run.png` in the evidence dir.

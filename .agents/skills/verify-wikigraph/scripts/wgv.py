@@ -320,14 +320,9 @@ EMPTY_POINT_JS = """
 () => {
   const sigma = window.__wikigraph.sigma;
   const r = document.getElementById('graph').getBoundingClientRect();
-  const card = document.getElementById('info-card');
-  const b = card.hidden ? null : card.getBoundingClientRect();
-  const blocked = (x, y) => b && y > b.top - 10 && y < b.bottom + 10 && x > b.left - 10 && x < b.right + 10;
   for (let y = 20; y < r.height - 20; y += 20)
     for (let x = 20; x < r.width - 20; x += 20) {
-      const px = r.left + x, py = r.top + y;
-      if (blocked(px, py)) continue;
-      if (!sigma.getNodeAtPosition({ x, y })) return { x: px, y: py };
+      if (!sigma.getNodeAtPosition({ x, y })) return { x: r.left + x, y: r.top + y };
     }
   return null;
 }
@@ -388,7 +383,7 @@ def api_run(url: str, seed: str, language: str, depth: int, cap: int, timeout: f
 
 async def wait_graph(page: Any, timeout_ms: int) -> None:
     await page.wait_for_function(
-        "() => window.__wikigraph && document.getElementById('stage').classList.contains('graph-complete')",
+        "() => window.__wikigraph && document.getElementById('graph-status-label').textContent === 'Ready'",
         timeout=timeout_ms)
 
 
@@ -400,15 +395,15 @@ async def j_launch(page: Any, j: Journey, args: argparse.Namespace) -> None:
     # The edition comes from a pasted link or the browser language (the
     # context locale follows --language). Depth sits under the preview.
     await page.wait_for_function(
-        "() => ['ready', 'suggestions', 'not-found', 'network-error'].includes(document.getElementById('landing-view').dataset.state)",
+        "() => ['ready', 'suggestions', 'not-found', 'network-error'].includes(document.getElementById('app').dataset.state)",
         timeout=30_000)
-    if await page.get_attribute("#landing-view", "data-state") == "suggestions":
+    if await page.get_attribute("#app", "data-state") == "suggestions":
         # Pick the first suggestion of the wanted edition, as a reader would:
         # the open list covers the button.
         edition = "Español" if args.language == "es" else "English"
         await page.locator("#launch-suggestions [role=option]").filter(has_text=edition).first.click()
         await page.wait_for_function(
-            "() => ['ready', 'not-found', 'network-error'].includes(document.getElementById('landing-view').dataset.state)",
+            "() => ['ready', 'not-found', 'network-error'].includes(document.getElementById('app').dataset.state)",
             timeout=30_000)
     if await page.locator("#launch-depth").is_visible():
         await page.locator("#launch-depth label").filter(has_text=str(args.depth)).click()
@@ -426,8 +421,8 @@ async def j_launch(page: Any, j: Journey, args: argparse.Namespace) -> None:
     await page.wait_for_function(f"() => new URL(location.href).searchParams.get('run') === {json.dumps(run_id)}")
     j.check("URL carries ?run=", True, page.url)
     await j.capture(page, "running")
+    j.check("graph view shows in place", await page.get_attribute("#app", "data-view") == "graph")
     await wait_graph(page, args.timeout * 1000)
-    await page.wait_for_function("() => document.getElementById('run-badge').textContent === 'Ready'")
     await j.capture(page, "completed")
     _, state_body = http(f"{j.url}/api/runs/{run_id}")
     _, graph_body = http(f"{j.url}/api/runs/{run_id}/graph")
@@ -437,8 +432,11 @@ async def j_launch(page: Any, j: Journey, args: argparse.Namespace) -> None:
                 | {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])})
     j.check("API status completed", state["status"] == "completed", state["status"])
     j.check("API run matches launch", (state["language"], state["depth"]) == (args.language, args.depth), (state["language"], state["depth"]))
-    shown = (await page.locator("#run-crawled").inner_text(), await page.locator("#run-discovered").inner_text())
-    j.check("UI counters match API", shown == (str(state["crawled"]), str(state["discovered"])), {"ui": shown, "api": (state["crawled"], state["discovered"])})
+    shown = (await page.locator("#fact-crawled").inner_text(), await page.locator("#fact-found").inner_text())
+    api = (f"{state['crawled']:,}", f"{state['discovered']:,}")
+    j.check("UI counters match API", shown == api, {"ui": shown, "api": api})
+    links = await page.locator("#fact-links").inner_text()
+    j.check("UI links match API", links == f"{len(graph['edges']):,}", {"ui": links, "api": len(graph["edges"])})
     canvas_nodes = await page.evaluate("() => window.__wikigraph.graph.order")
     j.check("canvas node count == graph nodes", canvas_nodes == len(graph["nodes"]), {"canvas": canvas_nodes, "api": len(graph["nodes"])})
     j.check("discovered == node count", graph["discovered"] == len(graph["nodes"]), graph["discovered"])
@@ -447,7 +445,7 @@ async def j_launch(page: Any, j: Journey, args: argparse.Namespace) -> None:
     j.check("no dangling edges", not dangling, dangling)
     seed_nodes = [n["title"] for n in graph["nodes"] if n["isSeed"]]
     j.check("one seed node", len(seed_nodes) == 1, seed_nodes)
-    j.check("run title shows seed", await page.locator("#run-title").inner_text() == graph["seed"], graph["seed"])
+    j.check("graph title shows seed", await page.locator("#graph-title").inner_text() == graph["seed"], graph["seed"])
     (j.out / "run-id.txt").write_text(run_id + "\n")
 
 
@@ -462,7 +460,7 @@ async def j_reopen(page: Any, j: Journey, args: argparse.Namespace) -> None:
     j.check("canvas node count == graph nodes", await page.evaluate("() => window.__wikigraph.graph.order") == len(graph["nodes"]), len(graph["nodes"]))
     j.check("lens restored from ?color=level", await page.evaluate("() => window.__wikigraph.getLens()") == "level")
     j.check("Level lens button pressed", await page.locator("#lens-level").get_attribute("aria-pressed") == "true")
-    j.check("badge Ready", await page.locator("#run-badge").inner_text() == "Ready")
+    j.check("status Ready", await page.locator("#graph-status-label").inner_text() == "Ready")
     await page.goto(f"{j.url}/?run=00000000-0000-4000-8000-000000000000")
     await page.wait_for_function("() => document.getElementById('notice').textContent.length > 0")
     notice = await page.locator("#notice").inner_text()
@@ -482,14 +480,16 @@ async def j_select(page: Any, j: Journey, args: argparse.Namespace) -> None:
     j.check("hover spotlights seed", True, seed)
     await j.capture(page, "hover")
     await page.mouse.click(pos["x"], pos["y"])
-    await page.wait_for_function("() => !document.getElementById('info-card').hidden")
+    await page.wait_for_function("() => !document.getElementById('selection').hidden")
     await j.capture(page, "pinned")
     j.check("pinned == seed", await page.evaluate("() => window.__wikigraph.getSelected()") == seed)
-    j.check("card title", await page.locator("#card-title").inner_text() == seed, seed)
+    j.check("selected title", await page.locator("#selection-title").inner_text() == seed, seed)
     degree = await page.evaluate(f"() => window.__wikigraph.graph.degree({json.dumps(seed)})")
-    j.check("card degree", await page.locator("#card-degree").inner_text() == f"{degree} links", degree)
+    j.check("selected links", await page.locator("#selection-links").inner_text() == f"{degree:,} in this graph", degree)
+    community = await page.locator("#selection-community-name").inner_text()
+    j.check("community named after an article", await page.evaluate(f"() => window.__wikigraph.graph.hasNode({json.dumps(community)})"), community)
     href = await page.get_by_role("link", name="Open on Wikipedia").get_attribute("href")
-    j.check("card links to edition", href.startswith(f"https://{args.language}.wikipedia.org/wiki/"), href)
+    j.check("selected links to edition", href.startswith(f"https://{args.language}.wikipedia.org/wiki/"), href)
     # Human pacing: Sigma folds two clicks within ~300 ms (anywhere) into a
     # double-click, which zooms the camera and emits no clickStage.
     await page.wait_for_timeout(700)
@@ -497,7 +497,7 @@ async def j_select(page: Any, j: Journey, args: argparse.Namespace) -> None:
     j.check("found empty backdrop point", empty is not None, empty)
     if empty:
         await page.mouse.click(empty["x"], empty["y"])
-        await page.wait_for_function("() => document.getElementById('info-card').hidden")
+        await page.wait_for_function("() => document.getElementById('selection').hidden")
         j.check("backdrop click clears selection", await page.evaluate("() => window.__wikigraph.getSelected()") is None)
         await j.capture(page, "cleared")
 
@@ -507,12 +507,14 @@ async def j_lens(page: Any, j: Journey, args: argparse.Namespace) -> None:
     await page.goto(f"{j.url}/?run={run_id}")
     await wait_graph(page, 15_000)
     j.check("default lens community", await page.evaluate("() => window.__wikigraph.getLens()") == "community")
-    j.check("legend titled for community", "ommunit" in await page.locator("#legend-title").inner_text(), await page.locator("#legend-title").inner_text())
+    first = (await page.locator("#legend .legend-label").all_inner_texts())[:1]
+    named = bool(first) and await page.evaluate(f"() => window.__wikigraph.graph.hasNode({json.dumps(first[0])})")
+    j.check("legend names communities after articles", named, first)
     await j.capture(page, "community")
     await page.get_by_role("button", name="Level").click()
     await page.wait_for_function("() => window.__wikigraph.getLens() === 'level'")
     j.check("URL ?color=level", "color=level" in page.url, page.url)
-    legend = await page.locator("#legend-entries li").all_inner_texts()
+    legend = await page.locator("#legend li").all_inner_texts()
     levels = await page.evaluate("() => [...new Set(window.__wikigraph.graph.mapNodes((n, a) => a.level))].length")
     j.check("legend has one entry per level", len(legend) == levels, {"legend": legend, "levels": levels})
     await j.capture(page, "level")
@@ -521,22 +523,41 @@ async def j_lens(page: Any, j: Journey, args: argparse.Namespace) -> None:
     j.check("lens survives reload", await page.evaluate("() => window.__wikigraph.getLens()") == "level")
 
 
-async def j_expand(page: Any, j: Journey, args: argparse.Namespace) -> None:
+async def j_search(page: Any, j: Journey, args: argparse.Namespace) -> None:
     run_id = args.run or api_run(j.url, args.seed, args.language, args.depth, args.cap, args.timeout)
     await page.goto(f"{j.url}/?run={run_id}")
     await wait_graph(page, 15_000)
-    await page.get_by_role("button", name="Expand graph").click()
-    await page.wait_for_function("() => document.getElementById('stage').classList.contains('graph-expanded')")
-    j.check("region relabelled", await page.get_by_role("region", name="Expanded interactive graph").count() == 1)
-    j.check("focus on Close", await page.evaluate("() => document.activeElement.id") == "graph-collapse")
-    await j.capture(page, "expanded")
+    await page.evaluate("() => { window.__wgvMarker = true; }")
+    field = page.get_by_placeholder("New graph from an article")
+    await field.focus()
+    j.check("focus opens search", await page.get_attribute("#app", "data-search") == "open")
+    j.check("details hidden while searching", not await page.locator("#details").is_visible())
+    j.check("depth and Create graph shown", await page.locator("#launch-depth").is_visible() and await page.locator("#launch-submit").is_visible())
+    await j.capture(page, "search-open")
     await page.keyboard.press("Escape")
-    await page.wait_for_function("() => !document.getElementById('stage').classList.contains('graph-expanded')")
-    j.check("Escape collapses, focus back on Expand", await page.evaluate("() => document.activeElement.id") == "graph-expand")
-    await page.get_by_role("button", name="Expand graph").click()
-    await page.get_by_role("button", name="Close expanded graph").click()
-    j.check("Close button collapses", not await page.evaluate("() => document.getElementById('stage').classList.contains('graph-expanded')"))
-    await j.capture(page, "collapsed")
+    j.check("Escape brings details back", await page.get_attribute("#app", "data-search") == "collapsed" and await page.locator("#details").is_visible())
+    await field.click()
+    await page.locator("#launch-depth label").filter(has_text="1").click()
+    await field.fill(args.seed)
+    await page.wait_for_function(
+        "() => ['ready', 'suggestions', 'not-found', 'network-error'].includes(document.getElementById('app').dataset.state)",
+        timeout=30_000)
+    if await page.get_attribute("#app", "data-state") == "suggestions":
+        # The open list covers the button, as on the landing: pick, as a reader would.
+        edition = "Español" if args.language == "es" else "English"
+        await page.locator("#launch-suggestions [role=option]").filter(has_text=edition).first.click()
+    async with page.expect_response(lambda r: r.url.endswith("/api/runs") and r.request.method == "POST") as created:
+        await page.locator("#launch-submit").click()
+    new_id = (await (await created.value).json()).get("runId", "")
+    await page.wait_for_function(f"() => new URL(location.href).searchParams.get('run') === {json.dumps(new_id)}")
+    j.check("new graph swaps in place, no page load", await page.evaluate("() => window.__wgvMarker === true"))
+    j.check("search collapsed after create", await page.get_attribute("#app", "data-search") == "collapsed")
+    await wait_graph(page, args.timeout * 1000)
+    await j.capture(page, "swapped")
+    await page.go_back()
+    await page.wait_for_function(f"() => new URL(location.href).searchParams.get('run') === {json.dumps(run_id)}")
+    await wait_graph(page, 15_000)
+    j.check("back returns to the first graph in place", await page.evaluate("() => window.__wgvMarker === true"))
 
 
 async def j_launch_errors(page: Any, j: Journey, args: argparse.Namespace) -> None:
@@ -572,7 +593,7 @@ async def j_launch_errors(page: Any, j: Journey, args: argparse.Namespace) -> No
 
 JOURNEYS = {
     "launch": j_launch, "reopen": j_reopen, "select": j_select,
-    "lens": j_lens, "expand": j_expand, "launch-errors": j_launch_errors,
+    "lens": j_lens, "search": j_search, "launch-errors": j_launch_errors,
 }
 
 

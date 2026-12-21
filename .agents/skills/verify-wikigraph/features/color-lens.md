@@ -1,6 +1,6 @@
 # Color lens
 
-The run view lets the user color nodes by `Community` (default) or by crawl `Level`. The legend below the graph is rebuilt for the active lens. The choice is written to the URL (`?color=`), so it survives reloads and shared links.
+The graph view lets the user color nodes by `Community` (default) or by crawl `Level`. While a graph is building only `Level` is available. The legend in the details column is rebuilt for the active lens, with communities named after their central article. The choice is written to the URL (`?color=`), so it survives reloads and shared links.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@ The run view lets the user color nodes by `Community` (default) or by crawl `Lev
 
 ## How to get to it (user POV)
 
-- In a completed run view, choose the `Community` or `Level` button in the `Color encoding` nav under the graph.
+- In a completed graph view, choose `Community` or `Level` next to `Color by` in the details column.
 - Open a link that carries `?color=level`.
 
 ## Driving it with wgv
@@ -19,7 +19,7 @@ Preconditions:
 
 - The baseline holds, plus a completed run.
 
-- **Default.** Run `$W journey lens --run $RUN`. `getLens()` is `community` and `#legend-title` mentions community.
+- **Default.** Run `$W journey lens --run $RUN`. `getLens()` is `community` and the first `#legend .legend-label` is an article title in the graph.
 - **Switch.** The journey clicks the `Level` button. `getLens()` becomes `level`, the URL contains `color=level`, and the number of `#legend-entries li` equals the number of distinct node levels.
 - **Persist.** The journey reloads the page. The lens is still `level`.
 - **Proof.** `01-community.png` and `02-level.png` with their ARIA snapshots.

@@ -5,7 +5,7 @@ description: Launch a local wikiGraph (FastAPI + Vite/Sigma web UI, crawling rea
 
 # Verify wikiGraph
 
-wikiGraph's user surface is one web page served by the FastAPI app (`src/wikigraph/app.py`) at `/`: a launch form, then a run view with a Sigma/Graphology canvas. The JSON/SSE API under `/api/runs` is a second surface (see the README route table). This skill drives both against **real Wikipedia** through `scripts/wgv`, a Playwright (Python) harness. Use it for verification. `tests/e2e` covers regressions with a fake MediaWiki.
+wikiGraph's user surface is one web page served by the FastAPI app (`src/wikigraph/app.py`) at `/`: a launch form, then, on the same page, a graph view with a details column and a Sigma/Graphology canvas. The JSON/SSE API under `/api/runs` is a second surface (see the README route table). This skill drives both against **real Wikipedia** through `scripts/wgv`, a Playwright (Python) harness. Use it for verification. `tests/e2e` covers regressions with a fake MediaWiki.
 
 All paths below are relative to the repo root. `W=.agents/skills/verify-wikigraph/scripts/wgv` (it also resolves via `.claude/skills/verify-wikigraph/scripts/wgv`).
 
@@ -66,24 +66,25 @@ RUN=$(cat odd/verify-wikigraph/evidence/<stamp>-launch/run-id.txt)
 $W journey reopen --run $RUN
 $W journey select --run $RUN
 $W journey lens --run $RUN
-$W journey expand --run $RUN
+$W journey search --run $RUN
 $W journey launch-errors
 ```
 
-- Without `--run`, `reopen`, `select`, `lens` and `expand` first create a completed run through `POST /api/runs`. That is a precondition, not the feature under test. Pass `--run` to reuse one and avoid extra launches. The launch limit is 5 per IP per minute.
+- Without `--run`, `reopen`, `select`, `lens` and `search` first create a completed run through `POST /api/runs`. That is a precondition, not the feature under test. Pass `--run` to reuse one and avoid extra launches. The launch limit is 5 per IP per minute.
 - `--headed` shows the browser. `--video` records a `.webm`. `--out DIR` overrides the evidence directory.
 - Exit code 0 means every check passed. 1 means at least one `FAIL`, or an exception, which is recorded as a failed check with a `failure` screenshot.
 
 Stable handles for ad-hoc driving, all from `frontend/index.html`:
 
 - Form `Create a graph`, combobox label `Wikipedia article` (`#launch-seed`, suggestions in `#launch-suggestions [role=option]`), submit button `#launch-submit` (`Create graph`)
-- `#landing-view[data-state]`: `empty`, `searching`, `suggestions`, `not-found`, `invalid-url`, `loading`, `ready`, `creating` or `network-error`
+- `#app[data-view]`: `landing` or `graph` (one page, the graph swaps in without a load). In the graph view `#app[data-search]` is `collapsed` or `open`: focusing the compact field (placeholder `New graph from an article`) opens depth, Create graph and recent searches in place of the details; Escape or leaving an empty field closes it
+- `#app[data-state]`: `empty`, `searching`, `suggestions`, `not-found`, `invalid-url`, `loading`, `ready`, `creating` or `network-error`
 - No edition control: a pasted link carries its edition, anything else uses the browser language (es* → es, else en). Depth radios `#launch-depth input[name=depth]` (default 3) show only with a preview, under the graph `#preview-graph`
-- `#launch-message` (preview state), `#launch-error` (role `alert`, backend errors) and `#launch-progress`; recent searches in `#recent-list` (localStorage `wikigraph.recentSearches`)
-- Run view: `#run-title`, `#run-badge` (`Live`/`Ready`/`Needs attention`), `#run-crawled`, `#run-discovered`, `#notice`, `#truncation` (role `status`)
-- Region `Interactive graph`, buttons `Expand graph` and `Close expanded graph`, `#lens-community`, `#lens-level`, `#legend-title`, `#legend-entries li`
-- Info card `#info-card` with `#card-title`, `#card-level`, `#card-degree`, `#card-community` and link `Open on Wikipedia`
-- Canvas state: `window.__wikigraph`, with `.graph` (Graphology), `.sigma`, `getState()` (`settling`/`re-heating`/`static`), `getSpotlight()`, `getSelected()` and `getLens()`. `#stage.graph-complete` marks a completed graph in view.
+- `#launch-message` (preview state) and `#launch-error` (role `alert`, backend errors); recent searches in `#recent-list` (localStorage `wikigraph.recentSearches`)
+- Details column `#details`: `#graph-title`, status line `#graph-status` with `#graph-status-label` (`Building`/`Waiting`/`Interrupted`/`Failed`/`Expired`/`Ready`), `#graph-resume`, `#notice` (request errors), facts `#fact-crawled`, `#fact-found`, `#fact-links`, `#fact-communities`, `#fact-depth`, and `#copy-link`
+- Region `Interactive graph` (`#graph-map`), `#lens-community` (disabled while building), `#lens-level`, `#legend li` (communities named after their central article, with sizes)
+- Selected article `#selection` with `#selection-title`, `#selection-level`, `#selection-links`, `#selection-community-name`, link `Open on Wikipedia` and `#selection-close`
+- Canvas state: `window.__wikigraph`, with `.graph` (Graphology), `.sigma`, `getState()` (`settling`/`re-heating`/`static`), `getSpotlight()`, `getSelected()` and `getLens()`. `#graph-status-label` reads `Ready` for a completed graph in view.
 - URL state: `/?run=<id>&color=community|level`
 
 To write an ad-hoc check, copy a `j_*` function in `scripts/wgv.py` and add it to `JOURNEYS`. Then it inherits evidence capture and failure handling. For the API surface, use plain `curl` against the instance URL, for example `curl -s $URL/api/runs/$RUN | jq`, or `curl -N $URL/api/runs/$RUN/events` for SSE.
