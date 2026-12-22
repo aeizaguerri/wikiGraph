@@ -9,6 +9,7 @@
 //   data-view   view: landing | graph
 //   data-search search: collapsed | open (the graph view's search field)
 import { createPreviewGraph } from "./preview-graph.js";
+import { createRelief } from "./relief.js";
 import { readRecent, recordGraph, recordSearch } from "./recent.js";
 import { buildPreview, NotFoundError, parseSeed, preferredEdition, suggest } from "./wikipedia.js";
 
@@ -23,6 +24,7 @@ export function clampCap(raw) {
 }
 
 const EDITION = { es: "Español", en: "English" };
+const EDITION_IN_ENGLISH = { es: "Spanish", en: "English" };
 const DEPTH_HELP = {
   1: "The article and the articles it links to",
   2: "Also the articles those link to",
@@ -60,8 +62,10 @@ export function createLauncher(form, { onLaunch, onOpen, view = "landing" }) {
   const message = $("launch-message");
   const submit = $("launch-submit");
   const errorLine = $("launch-error");
-  const previewEmpty = $("preview-empty");
   const caption = $("preview-caption");
+  const reliefCaption = $("relief-caption");
+  const reliefSeed = $("relief-seed");
+  const reliefPause = $("relief-pause");
   const depthPanel = $("launch-depth");
   const mapFoot = depthPanel.parentElement;
   const depthHelp = $("depth-help");
@@ -71,6 +75,24 @@ export function createLauncher(form, { onLaunch, onOpen, view = "landing" }) {
   const storage = browserStorage();
   const preferred = preferredEdition(navigator.languages ?? [navigator.language]);
   const other = preferred === "es" ? "en" : "es";
+  const pick = (title) => choose({ title, lang: preferred });
+  const relief = createRelief($("preview-graph"), {
+    lang: preferred,
+    onPick: pick,
+    onSeed(title) {
+      reliefSeed.textContent = title;
+      renderRelief();
+    },
+  });
+  let paused = false;
+  $("relief-edition").textContent = EDITION_IN_ENGLISH[preferred];
+  reliefSeed.addEventListener("click", () => pick(reliefSeed.textContent));
+  reliefPause.hidden = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  reliefPause.addEventListener("click", () => {
+    paused = !paused;
+    relief.setPaused(paused);
+    reliefPause.textContent = paused ? "Resume" : "Pause";
+  });
 
   const state = {
     status: "empty",
@@ -166,7 +188,7 @@ export function createLauncher(form, { onLaunch, onOpen, view = "landing" }) {
     errorLine.textContent = state.error ?? "";
 
     const preview = state.preview;
-    previewEmpty.hidden = !!preview;
+    renderRelief();
     caption.hidden = !preview;
     depthPanel.hidden = !inGraph && !preview;
     depthHelp.textContent = DEPTH_HELP[state.depth];
@@ -178,6 +200,17 @@ export function createLauncher(form, { onLaunch, onOpen, view = "landing" }) {
         : `${host} · ${count} articles so far`;
     }
     renderRecent();
+  }
+
+  function reliefMode() {
+    if (state.view === "graph" || state.preview || state.status === "loading") return "off";
+    return state.status === "empty" ? "full" : "quiet";
+  }
+
+  function renderRelief() {
+    const mode = reliefMode();
+    relief.show(mode);
+    reliefCaption.hidden = mode === "off" || !reliefSeed.textContent;
   }
 
   function renderRecent() {

@@ -129,13 +129,17 @@ The frontend is plain JavaScript built with Vite. Its files are in [`frontend/sr
 | `launcher.js` | The landing page: the article field and its suggestions, the preview and depth control, recent searches, and the launch request. |
 | `wikipedia.js` | Reads Wikipedia from the browser for the landing: the seed parser, title suggestions from both editions, and the 40-article preview. |
 | `preview-graph.js` | Draws the landing preview as a radial SVG graph. |
+| `relief.js` | The landing's ambient canvas: draws the captured link graph and its relief, handles hover, click and pause. |
+| `relief-crawl.js` | Pure breadth-first crawl and force layout over the captured links: growth, hold, leave phases and the next seed. |
+| `contours.js` | Pure marching-squares contour lines for the relief heights. |
+| `map-labels.js` | Collision-avoiding map label placement on the canvas. |
 | `recent.js` | The last ten searches, kept in the browser's `localStorage`. |
 | `experience.js` | The Sigma.js graph view: when the layout runs and rests, live updates, hover and pin selection, dragging, and touch gestures. |
 | `layout.js` | Runs the layout: picks which nodes may move, and draws the positions the worker sends back. |
 | `layout-worker.js`, `solver.js` | The ForceAtlas2 solver and the Web Worker that iterates it until the graph settles. |
 | `graph-style.js` | Colors by community or by crawl level, node size by degree, and Wikipedia links. |
 
-The landing preview is the only place the browser talks to Wikipedia, and it is best effort. Creating a graph never waits for it, and the backend decides whether the article exists.
+The landing preview is the only place the browser talks to Wikipedia, and it is best effort. The relief links are captured by [`scripts/capture_relief_links.py`](../scripts/capture_relief_links.py). Creating a graph never waits for it, and the backend decides whether the article exists.
 
 While a run is in progress, the page fetches `/preview` after each progress event and updates the graph in place. The page keeps the camera and the existing node positions, and starts each new article beside its neighbours.
 
