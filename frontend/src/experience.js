@@ -1,8 +1,6 @@
 import Graph from "graphology";
 import Sigma from "sigma";
-import forceAtlas2 from "graphology-layout-forceatlas2";
-import FA2Layout from "graphology-layout-forceatlas2/worker";
-import ForceSupervisor from "graphology-layout-force/worker";
+import { createLayout, redrawAll } from "./layout.js";
 import {
   DIM_EDGE_COLOR,
   EDGE_COLOR,
@@ -30,23 +28,22 @@ export {
 const ZOOM_THRESHOLD = 6;
 const LABEL_FONT = '"Barlow", system-ui, sans-serif';
 
-// Physics contract (ticket 08): settle once (worker FA2), then STATIC at rest.
-// Real topology changes and the first real drag movement trigger a bounded
-// local supervisor burst; selection clicks and metadata-only updates stay inert.
+// Physics contract (ticket 08): settle once, then STATIC at rest. Real
+// topology changes and the first real drag movement start a bounded run of
+// the same solver; selection clicks and metadata-only updates stay inert.
 const SETTLE_MS = 6000;
 const DECAY_MS = 1500;
+// A topology change after the first settle: long enough for FA2 to fold the
+// new articles, placed beside their neighbours, into the layout.
+const GROW_MS = 3000;
 const DRAG_TRIGGER_PX = 5;
+// How far from its neighbours' centre a new article starts, as a share of
+// the layout's extent.
+const NEW_NODE_JITTER = 0.02;
 
 // Spotlight (ticket 09): hover previews, click pins. Incident edges darken
 // at base thickness; everything else fades toward the paper.
 const SPOT_EDGE_SIZE = 1;
-const REHEAT_SETTINGS = {
-  attraction: 0.0002,
-  repulsion: 0.06,
-  gravity: 0.0001,
-  inertia: 0.8,
-  maxMove: 8,
-};
 
 // A seeded PRNG so identical Graphs lay out identically across boots.
 function mulberry32(seed) {
@@ -83,18 +80,22 @@ function drawHover(context, data, settings) {
   drawLabel(context, data, settings);
 }
 
-function toGraph(graphPayload) {
-  const graph = new Graph({ type: "directed", multi: false });
-  const rng = mulberry32(42);
+function articleAttributes(article) {
+  return {
+    label: article.title,
+    level: article.level,
+    isSeed: article.isSeed,
+    communityId: article.communityId,
+    communityColor: communityColor(article.communityId),
+    levelColor: levelColor(article.level),
+  };
+}
 
+function toGraph(graphPayload, rng) {
+  const graph = new Graph({ type: "directed", multi: false });
   for (const article of graphPayload.nodes) {
     graph.addNode(article.title, {
-      label: article.title,
-      level: article.level,
-      isSeed: article.isSeed,
-      communityId: article.communityId,
-      communityColor: communityColor(article.communityId),
-      levelColor: levelColor(article.level),
+      ...articleAttributes(article),
       x: rng() * 2 - 1,
       y: rng() * 2 - 1,
     });
@@ -109,7 +110,8 @@ function toGraph(graphPayload) {
 }
 
 export function createExperience(graphPayload, container, options = {}) {
-  const graph = toGraph(graphPayload);
+  const rng = mulberry32(42);
+  const graph = toGraph(graphPayload, rng);
 
   // Spotlight focus state: a reducer recipe, not an overlay pass. The node
   // and edge reducers below are driven entirely by `spotlightNode`.
@@ -143,7 +145,7 @@ export function createExperience(graphPayload, container, options = {}) {
   function setSpotlight(node) {
     spotlightNode = node;
     spotlightNeighbors = node ? new Set(graph.neighbors(node)) : new Set();
-    sigma.refresh();
+    redrawAll(sigma);
   }
 
   function articleInfo(node) {
@@ -187,93 +189,116 @@ export function createExperience(graphPayload, container, options = {}) {
     defaultDrawNodeHover: drawHover,
   });
   // Resizing clears canvas buffers; schedule a render even when physics is static.
-  const resizeObserver = new ResizeObserver(() => sigma.scheduleRefresh());
+  const resizeObserver = new ResizeObserver(() => redrawAll(sigma));
   resizeObserver.observe(container);
 
-  // ---- physics lifecycle: settling → static, drag re-heats, then decays ----
+  // ---- physics: one FA2 solver; settle, growth and drags are runs of it ----
+  // settling: the first full settle. re-heating: a drag, the rest after it,
+  // or a topology change. static: the solver is stopped and nothing moves.
+  const layout = createLayout(graph, sigma);
+  const onState = options.onState ?? (() => {});
   let physicsState = "settling";
-  const onState = (options.onState ?? (() => {}));
-  onState(physicsState);
+  let restAt = 0;
+  let restTimer = null;
+  let wholeGraphRun = false; // the first settle or a growth run is going
+  let gesture = null; // the held node: { node, source, startX, startY, moved }
 
   function setPhysicsState(next) {
     physicsState = next;
     onState(next);
   }
 
-  let settleTimer = null;
-  const fa2 = new FA2Layout(graph, {
-    settings: forceAtlas2.inferSettings(graph),
-  });
-  fa2.start();
-  settleTimer = setTimeout(stopSettle, SETTLE_MS);
+  // Keep the solver running for at least `ms` more.
+  function runFor(ms) {
+    restAt = Math.max(restAt, performance.now() + ms);
+    clearTimeout(restTimer);
+    restTimer = setTimeout(rest, restAt - performance.now());
+  }
 
-  function stopSettle() {
-    if (physicsState !== "settling") return;
-    clearTimeout(settleTimer);
-    settleTimer = null;
-    fa2.stop();
-    fa2.kill();
+  function rest() {
+    restTimer = null;
+    if (gesture?.moved) return; // the release schedules the rest
+    layout.stop();
+    restAt = 0;
+    wholeGraphRun = false;
     setPhysicsState("static");
   }
 
-  // The supervisor respects the "fixed" node attribute (FA2 does not), so it
-  // owns every burst; a drag during settle swaps physics mid-flight.
-  let supervisor = null;
-  let decayTimer = null;
-
-  function reheat() {
-    if (physicsState !== "settling" && physicsState !== "static") return;
-    stopSettle();
-    if (!supervisor) {
-      supervisor = new ForceSupervisor(graph, { settings: REHEAT_SETTINGS });
+  // Every node free: the first settle and each topology change.
+  function settleAll(state, ms) {
+    layout.start(() => true);
+    wholeGraphRun = true;
+    if (gesture?.moved) {
+      const { x, y } = graph.getNodeAttributes(gesture.node);
+      layout.pin(gesture.node, x, y);
     }
-    clearTimeout(decayTimer);
-    supervisor.start();
-    setPhysicsState("re-heating");
+    setPhysicsState(state);
+    runFor(ms);
   }
 
-  function startDecay() {
-    if (physicsState !== "re-heating") return;
-    clearTimeout(decayTimer);
-    decayTimer = setTimeout(() => {
-      decayTimer = null;
-      supervisor.stop();
-      setPhysicsState("static");
-    }, DECAY_MS);
+  onState(physicsState);
+  settleAll("settling", SETTLE_MS);
+
+  // ---- drag: the node follows the pointer, its neighbours follow the node ----
+  // Shared by mouse and touch. Only genuine movement past DRAG_TRIGGER_PX
+  // starts physics, so a plain selection click leaves the layout untouched.
+  function grab(node, source, point) {
+    gesture = { node, source, startX: point.x, startY: point.y, moved: false };
+    graph.setNodeAttribute(node, "fixed", true);
   }
 
-  // ---- drag with re-heat on first real movement; clicks stay inert ----
+  // Returns false while the pointer is still within the click tolerance.
+  function dragTo(point) {
+    if (!gesture.moved) {
+      if (Math.hypot(point.x - gesture.startX, point.y - gesture.startY) < DRAG_TRIGGER_PX) return false;
+      gesture.moved = true;
+      // Moving nodes change the graph's extent. Hold the graph-to-viewport
+      // mapping so the view does not rescale under the pointer.
+      if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
+      if (!wholeGraphRun) {
+        // A local run: the node's neighbours move, the rest of the layout
+        // holds still and anchors them. It replaces the rest of a previous
+        // drag, if one is still going.
+        const near = new Set(graph.neighbors(gesture.node));
+        layout.start((node) => near.has(node), { local: true });
+      }
+      setPhysicsState("re-heating");
+    }
+    const { x, y } = sigma.viewportToGraph(point);
+    layout.pin(gesture.node, x, y);
+    return true;
+  }
+
+  // Returns whether the released gesture was a drag. The dropped node stays
+  // where it was left while its neighbourhood comes to rest around it.
+  function drop() {
+    if (!gesture) return false;
+    const { node, moved } = gesture;
+    gesture = null;
+    graph.setNodeAttribute(node, "fixed", false);
+    if (moved) runFor(DECAY_MS);
+    return moved;
+  }
+
   // Sigma v3 has no "downNode" event (that was v2): hit-test the mousedown
-  // against the GPU picking buffer. A movement threshold keeps stray shakes
-  // while pressing a node from counting as a drag.
+  // against the GPU picking buffer. While a node is held sigma never pans,
+  // and a drag must not end as a click that selects.
   const mouseCaptor = sigma.getMouseCaptor();
-  let dragging = null;
+  let suppressClick = false;
 
   mouseCaptor.on("mousedown", (e) => {
+    suppressClick = false;
     const node = sigma.getNodeAtPosition(e);
-    if (!node) return;
-    dragging = { node, startX: e.x, startY: e.y };
-    graph.setNodeAttribute(node, "fixed", true);
+    if (node) grab(node, "mouse", e);
   });
-  mouseCaptor.on("mousemove", (e) => {
-    if (!dragging) return;
-    const moved = Math.hypot(e.x - dragging.startX, e.y - dragging.startY);
-    if (moved < DRAG_TRIGGER_PX) return;
-    const pos = sigma.viewportToGraph(e);
-    graph.setNodeAttribute(dragging.node, "x", pos.x);
-    graph.setNodeAttribute(dragging.node, "y", pos.y);
-    // Only genuine movement re-heats: plain selection clicks must leave the
-    // settled layout untouched.
-    if (physicsState !== "re-heating") reheat();
+  mouseCaptor.on("mousemovebody", (e) => {
+    if (gesture?.source !== "mouse") return;
     e.preventSigmaDefault();
     e.original.preventDefault();
-    e.original.stopPropagation();
+    dragTo(e);
   });
   const release = () => {
-    if (!dragging) return;
-    graph.setNodeAttribute(dragging.node, "fixed", false);
-    dragging = null;
-    if (physicsState === "re-heating") startDecay();
+    if (gesture?.source === "mouse" && drop()) suppressClick = true;
   };
   mouseCaptor.on("mouseup", release);
   window.addEventListener("mouseup", release);
@@ -282,16 +307,11 @@ export function createExperience(graphPayload, container, options = {}) {
   // coordinates already use viewport pixels, just like the mouse captor.
   // Background and two-finger gestures retain Sigma's native navigation.
   const touchCaptor = sigma.getTouchCaptor();
-  let touchDrag = null;
   let suppressTouchTap = false;
   let multiTouch = false;
 
   function releaseTouch() {
-    if (!touchDrag) return;
-    graph.setNodeAttribute(touchDrag.node, "fixed", false);
-    if (touchDrag.moved) sigma.setCustomBBox(touchDrag.previousBBox);
-    touchDrag = null;
-    if (physicsState === "re-heating") startDecay();
+    if (gesture?.source === "touch") drop();
   }
 
   touchCaptor.on("touchdown", (e) => {
@@ -306,31 +326,16 @@ export function createExperience(graphPayload, container, options = {}) {
     suppressTouchTap = false;
     const point = e.touches[0];
     const node = sigma.getNodeAtPosition(point);
-    if (!node) return;
-    touchDrag = { node, startX: point.x, startY: point.y, moved: false };
-    graph.setNodeAttribute(node, "fixed", true);
+    if (node) grab(node, "touch", point);
   });
   touchCaptor.on("touchmove", (e) => {
-    if (!touchDrag) return;
+    if (gesture?.source !== "touch") return;
     if (e.touches.length !== 1) {
       releaseTouch();
       return;
     }
     e.preventSigmaDefault();
-    const point = e.touches[0];
-    if (!touchDrag.moved &&
-        Math.hypot(point.x - touchDrag.startX, point.y - touchDrag.startY) < DRAG_TRIGGER_PX) return;
-    if (!touchDrag.moved) {
-      // Re-heating changes graph extents. Keep the viewport-to-graph mapping
-      // stable under the finger until release, then restore normal fitting.
-      touchDrag.previousBBox = sigma.getCustomBBox();
-      sigma.setCustomBBox(touchDrag.previousBBox ?? sigma.getBBox());
-      touchDrag.moved = true;
-    }
-    suppressTouchTap = true;
-    const pos = sigma.viewportToGraph(point);
-    graph.mergeNodeAttributes(touchDrag.node, { x: pos.x, y: pos.y });
-    if (physicsState !== "re-heating") reheat();
+    if (dragTo(e.touches[0])) suppressTouchTap = true;
   });
   touchCaptor.on("touchup", (e) => {
     if (e.original.type === "touchcancel") suppressTouchTap = true;
@@ -348,88 +353,139 @@ export function createExperience(graphPayload, container, options = {}) {
   // it may ignore the final DOM touchend and never emit a final touchup.
   document.addEventListener("touchend", resetTouchGesture);
   document.addEventListener("touchcancel", resetTouchGesture);
-  const ignoreTouchTap = (e) =>
-    e.event.original.type.startsWith("touch") && suppressTouchTap;
-  // Sigma's tap tolerance is larger than our drag threshold. Short drags,
+  // Sigma's tap tolerance is larger than our drag threshold. Drags,
   // cancellation and pinches must not also select an article or double-zoom.
+  const ignoreTap = (e) =>
+    e.event.original.type.startsWith("touch") ? suppressTouchTap : suppressClick;
   sigma.on("doubleClickNode", (e) => {
-    if (ignoreTouchTap(e)) e.preventSigmaDefault();
+    if (ignoreTap(e)) e.preventSigmaDefault();
   });
   sigma.on("doubleClickStage", (e) => {
-    if (ignoreTouchTap(e)) e.preventSigmaDefault();
+    if (ignoreTap(e)) e.preventSigmaDefault();
   });
 
   // ---- spotlight: hover previews, click pins, backdrop click unpins ----
-  // A pinned selection outranks the transient hover; a click without movement
-  // is a deselect (drags never emit click events).
+  // A pinned selection outranks the transient hover. A held node keeps the
+  // spotlight while it is dragged over others.
   sigma.on("enterNode", (e) => {
+    if (gesture?.moved) return;
     hoverNode = e.node;
     if (!pinnedNode) setSpotlight(e.node);
   });
   sigma.on("leaveNode", () => {
+    if (gesture?.moved) return;
     hoverNode = null;
     if (!pinnedNode) setSpotlight(null);
   });
   sigma.on("clickNode", (e) => {
-    if (ignoreTouchTap(e) || pinnedNode) return;
+    if (ignoreTap(e) || pinnedNode) return;
     pinnedNode = e.node;
     setSpotlight(e.node);
     onSelection(articleInfo(e.node));
   });
   sigma.on("clickStage", (e) => {
-    if (ignoreTouchTap(e) || !pinnedNode) return;
+    if (ignoreTap(e) || !pinnedNode) return;
     pinnedNode = null;
     setSpotlight(hoverNode);
     onSelection(null);
   });
 
+  // New articles start beside the neighbours they already have, so a growing
+  // graph only needs a short whole-graph run to fold them in.
+  function placeNear(added) {
+    const pending = new Set(added);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    graph.forEachNode((node, { x, y }) => {
+      if (pending.has(node)) return;
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    });
+    if (minX > maxX) [minX, maxX, minY, maxY] = [-1, 1, -1, 1];
+    // A one-node layout has no extent; the initial positions span [-1, 1].
+    const jitter = NEW_NODE_JITTER * Math.max(maxX - minX, maxY - minY, 2);
+    let placed = true;
+    while (pending.size && placed) {
+      placed = false;
+      for (const node of pending) {
+        let x = 0, y = 0, known = 0;
+        graph.forEachNeighbor(node, (other, attrs) => {
+          if (pending.has(other)) return;
+          x += attrs.x;
+          y += attrs.y;
+          known++;
+        });
+        if (!known) continue;
+        const angle = rng() * Math.PI * 2;
+        const radius = jitter * (0.5 + rng() / 2);
+        graph.mergeNodeAttributes(node, {
+          x: x / known + Math.cos(angle) * radius,
+          y: y / known + Math.sin(angle) * radius,
+        });
+        pending.delete(node);
+        placed = true;
+      }
+    }
+    // Articles with no placed neighbour land anywhere in the current layout.
+    for (const node of pending) {
+      graph.mergeNodeAttributes(node, {
+        x: minX + rng() * (maxX - minX),
+        y: minY + rng() * (maxY - minY),
+      });
+    }
+  }
+
   function update(nextPayload) {
     const signature = JSON.stringify(nextPayload);
     if (signature === payloadSignature) return;
-    const next = toGraph(nextPayload);
+    payloadSignature = signature;
     language = nextPayload.language ?? "es";
     names = communityNames(nextPayload.nodes, nextPayload.edges);
     // Reconcile in place: Sigma and its camera survive, as do existing positions.
+    const articles = new Map(nextPayload.nodes.map((article) => [article.title, article]));
+    const links = new Set(nextPayload.edges.map((link) => `${link.source}\n${link.target}`));
+    const added = [];
     let topologyChanged = false;
     for (const node of graph.nodes()) {
-      if (!next.hasNode(node)) {
+      if (!articles.has(node)) {
         graph.dropNode(node);
-        topologyChanged = true;
-      }
-    }
-    for (const node of next.nodes()) {
-      const attrs = next.getNodeAttributes(node);
-      if (graph.hasNode(node)) {
-        const { x, y, ...metadata } = attrs;
-        graph.mergeNodeAttributes(node, metadata);
-      } else {
-        graph.addNode(node, attrs);
         topologyChanged = true;
       }
     }
     for (const edge of graph.edges()) {
       const [source, target] = graph.extremities(edge);
-      if (!next.hasDirectedEdge(source, target)) {
+      if (!links.has(`${source}\n${target}`)) {
         graph.dropEdge(edge);
         topologyChanged = true;
       }
     }
-    next.forEachEdge((edge, attrs, source, target) => {
-      if (!graph.hasDirectedEdge(source, target)) {
-        graph.addEdge(source, target, attrs);
-        topologyChanged = true;
-      }
-    });
+    for (const [title, article] of articles) {
+      if (graph.hasNode(title)) continue;
+      graph.addNode(title, { ...articleAttributes(article), x: 0, y: 0 });
+      added.push(title);
+      topologyChanged = true;
+    }
+    for (const link of nextPayload.edges) {
+      if (graph.hasDirectedEdge(link.source, link.target)) continue;
+      graph.addEdge(link.source, link.target, { color: EDGE_COLOR });
+      topologyChanged = true;
+    }
+    // One batched metadata pass; positions are never taken from a snapshot.
+    graph.updateEachNodeAttributes((node, attrs) => ({
+      ...attrs,
+      ...articleAttributes(articles.get(node)),
+      size: nodeSize(graph.degree(node)),
+    }));
+    placeNear(added);
     if (pinnedNode && !graph.hasNode(pinnedNode)) pinnedNode = null;
     if (hoverNode && !graph.hasNode(hoverNode)) hoverNode = null;
+    if (gesture && !graph.hasNode(gesture.node)) gesture = null;
     setSpotlight(pinnedNode ?? hoverNode);
     onSelection(pinnedNode ? articleInfo(pinnedNode) : null);
-    payloadSignature = signature;
-    // The initial FA2 layout keeps settling normally. Later topology changes
-    // wake the local solver; active gestures own the decay timing until release.
-    if (topologyChanged && physicsState !== "settling") {
-      if (physicsState === "static") reheat();
-      if (!dragging && !touchDrag) startDecay();
+    if (topologyChanged) {
+      // The graph's extent changes: let the view fit it again unless a
+      // node is held under the pointer.
+      if (!gesture?.moved) sigma.setCustomBBox(null);
+      settleAll(physicsState === "static" ? "re-heating" : physicsState, GROW_MS);
     }
   }
 
@@ -451,15 +507,8 @@ export function createExperience(graphPayload, container, options = {}) {
     legendData: () => legendData(lens, graph.mapNodes((_, attrs) => attrs), names),
     destroy() {
       releaseTouch();
-      clearTimeout(settleTimer);
-      clearTimeout(decayTimer);
-      try {
-        fa2.stop();
-        fa2.kill();
-      } catch {
-        // worker may already be dead
-      }
-      if (supervisor) supervisor.kill();
+      clearTimeout(restTimer);
+      layout.kill();
       window.removeEventListener("mouseup", release);
       document.removeEventListener("touchend", resetTouchGesture);
       document.removeEventListener("touchcancel", resetTouchGesture);
