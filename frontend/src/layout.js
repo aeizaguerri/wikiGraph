@@ -50,7 +50,13 @@ export function createLayout(graph, sigma, onSettled) {
   let local = false;
   let touchedNodes = new Set();
   let touchedEdges = new Set();
+  let paintFrame = 0;
+  let indexed = true;
   let heldFrom = 0; // how far from the centre this run's first pin found its node
+
+  const onWindowResize = () => { indexed = false; };
+  window.addEventListener("resize", onWindowResize);
+  sigma.on("afterProcess", () => { indexed = true; });
 
   worker.onmessage = ({ data }) => {
     if (!running || data.run !== run) return;
@@ -89,8 +95,9 @@ export function createLayout(graph, sigma, onSettled) {
   // 29,000 edges (~15 ms). A local run moves a neighbourhood while the drag
   // holds the view's bounding box, so it writes positions in place and asks
   // sigma to redraw only the touched nodes and edges. `stop` reindexes once.
-  // Such a partial redraw needs sigma's edge index, which a full
-  // `sigma.refresh()` clears until its render: use `redrawAll` instead.
+  // Such a partial redraw needs sigma's edge index, which a full scheduled
+  // refresh clears until its render: use `redrawAll` instead. Sigma itself
+  // does it when the window resizes, and `indexed` tells.
   function place(node, x, y) {
     const attrs = graph.getNodeAttributes(node);
     attrs.x = x;
@@ -100,11 +107,14 @@ export function createLayout(graph, sigma, onSettled) {
     graph.forEachEdge(node, (edge) => touchedEdges.add(edge));
   }
 
+  // Pointer moves and solver frames both end here: draw once per frame.
   function repaint() {
-    sigma.refresh({
-      partialGraph: { nodes: [...touchedNodes], edges: [...touchedEdges] },
-      skipIndexation: true,
-      schedule: true,
+    paintFrame ||= requestAnimationFrame(() => {
+      paintFrame = 0;
+      sigma.refresh({
+        partialGraph: { nodes: [...touchedNodes], edges: [...touchedEdges] },
+        skipIndexation: indexed,
+      });
     });
   }
 
@@ -113,7 +123,7 @@ export function createLayout(graph, sigma, onSettled) {
   // and their neighbours are solved exactly; the rest of the graph enters
   // as fixed grid cells, so a drag costs a fraction of a full iteration.
   function start(canMove, options = {}) {
-    if (local) redrawAll(sigma);
+    if (running) stop();
     local = Boolean(options.local);
     touchedNodes = new Set();
     touchedEdges = new Set();
@@ -229,6 +239,8 @@ export function createLayout(graph, sigma, onSettled) {
 
   function stop() {
     if (local) redrawAll(sigma);
+    cancelAnimationFrame(paintFrame);
+    paintFrame = 0;
     local = false;
     running = false;
     cancelAnimationFrame(frame);
@@ -243,6 +255,7 @@ export function createLayout(graph, sigma, onSettled) {
     isSettled: () => settled,
     kill() {
       stop();
+      window.removeEventListener("resize", onWindowResize);
       worker.terminate();
     },
   };
