@@ -1,7 +1,4 @@
-import forceAtlas2 from "graphology-layout-forceatlas2";
-import FA2_DEFAULTS from "graphology-layout-forceatlas2/defaults.js";
-
-// One ForceAtlas2 solver for every motion in the graph view: the first
+// One solver (solver.js) for every motion in the graph view: the first
 // settle, growth while a crawl runs, a drag and the rest after it. A run
 // names which nodes may move; the others stay put but still push and pull,
 // so a local run keeps the scale and shape the full settle left behind.
@@ -9,11 +6,6 @@ import FA2_DEFAULTS from "graphology-layout-forceatlas2/defaults.js";
 // The solver lives in a worker. The page asks for one frame per animation
 // frame and writes the moving nodes' positions into the graph.
 
-const PPN = 10; // floats per node in FA2's matrix
-const MASS = 6;
-const CONVERGENCE = 7;
-const SIZE = 8;
-const FIXED = 9;
 // A local run sees the far graph as a GRID x GRID raster of cells, each one
 // standing in for its nodes with their summed mass (the Barnes-Hut idea).
 const GRID = 48;
@@ -27,19 +19,12 @@ const LOCAL_SETTLED_MOVE = 0.0003;
 const PACE = { steps: 3, ms: 4 };
 const BIG_GRAPH = 1000;
 const BIG_PACE = { steps: 5, ms: Infinity };
+// How coarsely the solver groups far nodes. Coarse is twice as fast and a big
+// graph settles just as ordered.
+const FINE_THETA = 0.5;
+const COARSE_THETA = 1.2;
 // Most a dragged node strengthens its pull on its neighbours (see `pin`).
 const MAX_PULL = 2.5;
-
-export function settingsFor(order, solved = order) {
-  return {
-    ...FA2_DEFAULTS,
-    ...forceAtlas2.inferSettings(order),
-    // Barnes-Hut keeps a 5,000-node iteration near 20 ms instead of 200.
-    barnesHutOptimize: solved > BIG_GRAPH,
-    // Twice as fast as the default 0.5, and the settled order is as good.
-    barnesHutTheta: 1.2,
-  };
-}
 
 // Re-run the reducers and reprocess everything at the next frame, without
 // the window in which `sigma.scheduleRefresh()` leaves sigma's indices empty.
@@ -55,7 +40,7 @@ export function createLayout(graph, sigma, onSettled) {
   let running = false;
   let settled = false; // the solver sleeps; a pin wakes it
   let pinned = false; // a pin the last requested frame may not include
-  let index = new Map(); // node -> its slot in the solver's matrix
+  let index = new Map(); // node -> its slot in the solver's arrays
   let moving = new Map(); // node -> slot, for the nodes this run moves
   let frame = 0;
   // A local run repaints only what moves (see `place`): these nodes and
@@ -67,7 +52,7 @@ export function createLayout(graph, sigma, onSettled) {
 
   worker.onmessage = ({ data }) => {
     if (!running || data.run !== run) return;
-    apply(data.xy);
+    apply(data);
     settled = data.settled && !pinned;
     if (settled) onSettled();
     else frame = requestAnimationFrame(requestFrame);
@@ -79,9 +64,9 @@ export function createLayout(graph, sigma, onSettled) {
     worker.postMessage({ type: "frame" });
   }
 
-  function apply(xy) {
+  function apply({ x, y }) {
     if (local) {
-      for (const [node, slot] of moving) place(node, xy[2 * slot], xy[2 * slot + 1]);
+      for (const [node, slot] of moving) place(node, x[slot], y[slot]);
       repaint();
       return;
     }
@@ -89,8 +74,8 @@ export function createLayout(graph, sigma, onSettled) {
       (node, attrs) => {
         const slot = moving.get(node);
         if (slot !== undefined) {
-          attrs.x = xy[2 * slot];
-          attrs.y = xy[2 * slot + 1];
+          attrs.x = x[slot];
+          attrs.y = y[slot];
         }
         return attrs;
       },
@@ -144,55 +129,53 @@ export function createLayout(graph, sigma, onSettled) {
     }
     const cells = local ? farCells(new Set(exact)) : [];
     const order = exact.length + cells.length;
-    const nodes = new Float32Array(order * PPN);
+    const x = new Float64Array(order);
+    const y = new Float64Array(order);
+    const mass = new Float64Array(order);
+    const fixed = new Uint8Array(order).fill(1);
     index = new Map();
     moving = new Map();
     exact.forEach((node, slot) => {
-      const n = slot * PPN;
       const attrs = graph.getNodeAttributes(node);
       index.set(node, slot);
-      if (free.has(node)) moving.set(node, slot);
-      nodes[n] = attrs.x;
-      nodes[n + 1] = attrs.y;
-      nodes[n + MASS] = 1 + graph.degree(node);
-      nodes[n + SIZE] = attrs.size || 1;
-      nodes[n + FIXED] = free.has(node) ? 0 : 1;
-      nodes[n + CONVERGENCE] = 1;
+      x[slot] = attrs.x;
+      y[slot] = attrs.y;
+      mass[slot] = 1 + graph.degree(node);
+      if (!free.has(node)) return;
+      moving.set(node, slot);
+      fixed[slot] = 0;
     });
     cells.forEach((cell, i) => {
-      const n = (exact.length + i) * PPN;
-      nodes[n] = cell.x / cell.mass;
-      nodes[n + 1] = cell.y / cell.mass;
-      nodes[n + MASS] = cell.mass;
-      nodes[n + SIZE] = 1;
-      nodes[n + FIXED] = 1;
-      nodes[n + CONVERGENCE] = 1;
+      const slot = exact.length + i;
+      x[slot] = cell.x / cell.mass;
+      y[slot] = cell.y / cell.mass;
+      mass[slot] = cell.mass;
     });
-    // Edges between two fixed nodes exert nothing that matters: skip them.
+    // Links between two fixed nodes move nothing: skip them.
     const links = [];
     graph.forEachEdge((edge, attrs, source, target) => {
-      if (!index.has(source) || !index.has(target)) return;
-      if (local && !free.has(source) && !free.has(target)) return;
-      links.push(index.get(source) * PPN, index.get(target) * PPN, 1);
+      if (free.has(source) || free.has(target)) links.push(index.get(source), index.get(target));
     });
-    const edges = new Float32Array(links);
     heldFrom = 0;
     run++;
     running = true;
     settled = false;
-    worker.postMessage(
-      // Speed follows the whole graph's order so local and full runs agree.
-      {
-        type: "start",
-        run,
-        nodes,
-        edges,
-        settings: settingsFor(graph.order, order),
-        settledMove: local ? LOCAL_SETTLED_MOVE : SETTLED_MOVE,
-        pace: !local && graph.order > BIG_GRAPH ? BIG_PACE : PACE,
+    worker.postMessage({
+      type: "start",
+      run,
+      problem: {
+        x,
+        y,
+        mass,
+        fixed,
+        links: Int32Array.from(links),
+        theta: order > BIG_GRAPH ? COARSE_THETA : FINE_THETA,
+        // Follows the whole graph's order so local and full runs agree.
+        slowDown: 1 + Math.log(graph.order),
       },
-      [nodes.buffer, edges.buffer],
-    );
+      settledMove: local ? LOCAL_SETTLED_MOVE : SETTLED_MOVE,
+      pace: !local && order > BIG_GRAPH ? BIG_PACE : PACE,
+    });
     if (!frame) frame = requestAnimationFrame(requestFrame);
   }
 
