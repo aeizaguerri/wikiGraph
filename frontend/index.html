@@ -83,12 +83,7 @@
       </div>
 
       <section class="landing-map" aria-label="Graph preview">
-        <div id="preview-graph" class="landing-graph">
-          <div id="preview-empty" class="landing-graph-empty">
-            <div class="landing-center-mark" aria-hidden="true"></div>
-            <p>Your article goes here, with the articles it links to around it</p>
-          </div>
-        </div>
+        <div id="preview-graph" class="landing-graph"></div>
         <div class="landing-map-foot">
           <fieldset id="launch-depth" class="landing-depth" hidden>
             <legend class="landing-label">Depth</legend>
@@ -100,6 +95,10 @@
             <p id="depth-help" class="landing-help" aria-live="polite"></p>
           </fieldset>
           <p id="preview-caption" class="landing-caption" hidden></p>
+          <div id="relief-caption" class="relief-caption" hidden>
+            <p class="landing-caption">Links around <button id="relief-seed" type="button" class="details-link"></button> in <span id="relief-edition"></span> Wikipedia</p>
+            <button id="relief-pause" type="button" class="details-link">Pause</button>
+          </div>
         </div>
       </section>
 

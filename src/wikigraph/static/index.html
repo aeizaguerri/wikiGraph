@@ -7,8 +7,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@400;500&display=swap" />
-    <script type="module" crossorigin src="/assets/index-Bm9-rSZ9.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-D-J5HySD.css">
+    <script type="module" crossorigin src="/assets/index-BxFpMz2M.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Bna9i0pX.css">
   </head>
   <body>
     <main id="app" class="app" data-view="landing" data-search="collapsed" data-state="empty">
@@ -85,12 +85,7 @@
       </div>
 
       <section class="landing-map" aria-label="Graph preview">
-        <div id="preview-graph" class="landing-graph">
-          <div id="preview-empty" class="landing-graph-empty">
-            <div class="landing-center-mark" aria-hidden="true"></div>
-            <p>Your article goes here, with the articles it links to around it</p>
-          </div>
-        </div>
+        <div id="preview-graph" class="landing-graph"></div>
         <div class="landing-map-foot">
           <fieldset id="launch-depth" class="landing-depth" hidden>
             <legend class="landing-label">Depth</legend>
@@ -102,6 +97,10 @@
             <p id="depth-help" class="landing-help" aria-live="polite"></p>
           </fieldset>
           <p id="preview-caption" class="landing-caption" hidden></p>
+          <div id="relief-caption" class="relief-caption" hidden>
+            <p class="landing-caption">Links around <button id="relief-seed" type="button" class="details-link"></button> in <span id="relief-edition"></span> Wikipedia</p>
+            <button id="relief-pause" type="button" class="details-link">Pause</button>
+          </div>
         </div>
       </section>
 
