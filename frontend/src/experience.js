@@ -34,8 +34,8 @@ const LABEL_FONT = '"Barlow", system-ui, sans-serif';
 // The solver rests as soon as nothing moves any more; these are upper bounds.
 const SETTLE_MS = 6000;
 const DECAY_MS = 1500;
-// A topology change after the first settle: long enough for FA2 to fold the
-// new articles, placed beside their neighbours, into the layout.
+// A topology change after the first settle: long enough to fold the new
+// articles, placed beside their neighbours, into the layout.
 const GROW_MS = 3000;
 const DRAG_TRIGGER_PX = 5;
 // How far from its neighbours' centre a new article starts, as a share of
@@ -199,7 +199,7 @@ export function createExperience(graphPayload, container, options = {}) {
   const resizeObserver = new ResizeObserver(() => redrawAll(sigma));
   resizeObserver.observe(container);
 
-  // ---- physics: one FA2 solver; settle, growth and drags are runs of it ----
+  // ---- physics: one solver; settle, growth and drags are runs of it ----
   // settling: the first full settle. re-heating: a drag, the rest after it,
   // or a topology change. static: the solver is stopped and nothing moves.
   const layout = createLayout(graph, sigma, rest);
@@ -208,6 +208,9 @@ export function createExperience(graphPayload, container, options = {}) {
   let restAt = 0;
   let restTimer = null;
   let wholeGraphRun = false; // the first settle or a growth run is going
+  // A drag holds the view still. When the whole graph took shape meanwhile,
+  // the view no longer fits it.
+  let refitAtRest = false;
   let gesture = null; // the held node: { node, source, startX, startY, moved }
 
   function setPhysicsState(next) {
@@ -224,11 +227,31 @@ export function createExperience(graphPayload, container, options = {}) {
 
   function rest() {
     clearTimeout(restTimer);
-    if (gesture?.moved) return; // the release schedules the rest
+    if (gesture?.moved) {
+      // The release schedules the rest. A whole graph that settled around a
+      // held node hands the drag over to a local run.
+      if (wholeGraphRun) settleAround(gesture.node);
+      return;
+    }
     layout.stop();
     restAt = 0;
+    if (refitAtRest) {
+      refitAtRest = false;
+      sigma.setCustomBBox(null);
+      sigma.refresh({ partialGraph: {}, schedule: true });
+    }
     wholeGraphRun = false;
     setPhysicsState("static");
+  }
+
+  // Only the node's neighbours free: the rest of the layout holds still and
+  // anchors them.
+  function settleAround(node) {
+    const near = new Set(graph.neighbors(node));
+    layout.start((other) => near.has(other), { local: true });
+    wholeGraphRun = false;
+    const { x, y } = graph.getNodeAttributes(node);
+    layout.pin(node, x, y);
   }
 
   // Every node free: the first settle and each topology change.
@@ -236,6 +259,7 @@ export function createExperience(graphPayload, container, options = {}) {
     layout.start(() => true);
     wholeGraphRun = true;
     if (gesture?.moved) {
+      refitAtRest = true;
       const { x, y } = graph.getNodeAttributes(gesture.node);
       layout.pin(gesture.node, x, y);
     }
@@ -262,13 +286,9 @@ export function createExperience(graphPayload, container, options = {}) {
       // Moving nodes change the graph's extent. Hold the graph-to-viewport
       // mapping so the view does not rescale under the pointer.
       if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
-      if (!wholeGraphRun) {
-        // A local run: the node's neighbours move, the rest of the layout
-        // holds still and anchors them. It replaces the rest of a previous
-        // drag, if one is still going.
-        const near = new Set(graph.neighbors(gesture.node));
-        layout.start((node) => near.has(node), { local: true });
-      }
+      // Replaces the rest of a previous drag, if one is still going.
+      if (wholeGraphRun) refitAtRest = true;
+      else settleAround(gesture.node);
       setPhysicsState("re-heating");
     }
     const { x, y } = sigma.viewportToGraph(point);
