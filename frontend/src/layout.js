@@ -17,6 +17,13 @@ const FIXED = 9;
 // A local run sees the far graph as a GRID x GRID raster of cells, each one
 // standing in for its nodes with their summed mass (the Barnes-Hut idea).
 const GRID = 48;
+// A run has settled when its free nodes move, on average, less than this
+// share of the layout's radius per iteration. After a drag most neighbours
+// hardly move, so a local run needs a finer test to let the leaves arrive.
+const SETTLED_MOVE = 0.003;
+const LOCAL_SETTLED_MOVE = 0.0003;
+// Most a dragged node strengthens its pull on its neighbours (see `pin`).
+const MAX_PULL = 2.5;
 
 export function settingsFor(order, solved = order) {
   return {
@@ -34,10 +41,13 @@ export function redrawAll(sigma) {
   sigma.refresh({ partialGraph: { nodes: graph.nodes(), edges: graph.edges() }, schedule: true });
 }
 
-export function createLayout(graph, sigma) {
+// `onSettled` runs when nothing moves any more and the solver went to sleep.
+export function createLayout(graph, sigma, onSettled) {
   const worker = new Worker(new URL("./layout-worker.js", import.meta.url), { type: "module" });
   let run = 0;
   let running = false;
+  let settled = false; // the solver sleeps; a pin wakes it
+  let pinned = false; // a pin the last requested frame may not include
   let index = new Map(); // node -> its slot in the solver's matrix
   let moving = new Map(); // node -> slot, for the nodes this run moves
   let frame = 0;
@@ -46,15 +56,19 @@ export function createLayout(graph, sigma) {
   let local = false;
   let touchedNodes = new Set();
   let touchedEdges = new Set();
+  let heldFrom = 0; // how far from the centre this run's first pin found its node
 
   worker.onmessage = ({ data }) => {
     if (!running || data.run !== run) return;
-    frame = requestAnimationFrame(requestFrame);
     apply(data.xy);
+    settled = data.settled && !pinned;
+    if (settled) onSettled();
+    else frame = requestAnimationFrame(requestFrame);
   };
 
   function requestFrame() {
     frame = 0;
+    pinned = false;
     worker.postMessage({ type: "frame" });
   }
 
@@ -155,11 +169,20 @@ export function createLayout(graph, sigma) {
       links.push(index.get(source) * PPN, index.get(target) * PPN, 1);
     });
     const edges = new Float32Array(links);
+    heldFrom = 0;
     run++;
     running = true;
+    settled = false;
     worker.postMessage(
       // Speed follows the whole graph's order so local and full runs agree.
-      { type: "start", run, nodes, edges, settings: settingsFor(graph.order, order) },
+      {
+        type: "start",
+        run,
+        nodes,
+        edges,
+        settings: settingsFor(graph.order, order),
+        settledMove: local ? LOCAL_SETTLED_MOVE : SETTLED_MOVE,
+      },
       [nodes.buffer, edges.buffer],
     );
     if (!frame) frame = requestAnimationFrame(requestFrame);
@@ -188,7 +211,13 @@ export function createLayout(graph, sigma) {
   }
 
   // Move a node to (x, y) and hold it there for the rest of the run.
+  // The graph pushes everything outwards, about twice as hard at half the
+  // distance from its centre. A node dragged inwards pulls its neighbours
+  // harder by the same factor, so its neighbourhood keeps its size.
   function pin(node, x, y) {
+    const from = graph.getNodeAttributes(node);
+    heldFrom ||= Math.hypot(from.x, from.y);
+    const pull = local ? Math.min(Math.max(heldFrom / (Math.hypot(x, y) || 1), 1), MAX_PULL) : 1;
     if (local) {
       place(node, x, y);
       repaint();
@@ -198,7 +227,11 @@ export function createLayout(graph, sigma) {
     const slot = index.get(node);
     if (!running || slot === undefined) return;
     moving.delete(node);
-    worker.postMessage({ type: "pin", index: slot, x, y });
+    worker.postMessage({ type: "pin", index: slot, x, y, pull });
+    pinned = true;
+    if (!settled) return;
+    settled = false;
+    frame = requestAnimationFrame(requestFrame);
   }
 
   function stop() {
@@ -214,6 +247,7 @@ export function createLayout(graph, sigma) {
     start,
     pin,
     stop,
+    isSettled: () => settled,
     kill() {
       stop();
       worker.terminate();

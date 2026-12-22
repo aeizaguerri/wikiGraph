@@ -31,6 +31,7 @@ const LABEL_FONT = '"Barlow", system-ui, sans-serif';
 // Physics contract (ticket 08): settle once, then STATIC at rest. Real
 // topology changes and the first real drag movement start a bounded run of
 // the same solver; selection clicks and metadata-only updates stay inert.
+// The solver rests as soon as nothing moves any more; these are upper bounds.
 const SETTLE_MS = 6000;
 const DECAY_MS = 1500;
 // A topology change after the first settle: long enough for FA2 to fold the
@@ -195,7 +196,7 @@ export function createExperience(graphPayload, container, options = {}) {
   // ---- physics: one FA2 solver; settle, growth and drags are runs of it ----
   // settling: the first full settle. re-heating: a drag, the rest after it,
   // or a topology change. static: the solver is stopped and nothing moves.
-  const layout = createLayout(graph, sigma);
+  const layout = createLayout(graph, sigma, rest);
   const onState = options.onState ?? (() => {});
   let physicsState = "settling";
   let restAt = 0;
@@ -208,7 +209,7 @@ export function createExperience(graphPayload, container, options = {}) {
     onState(next);
   }
 
-  // Keep the solver running for at least `ms` more.
+  // Let the solver run for up to `ms` more.
   function runFor(ms) {
     restAt = Math.max(restAt, performance.now() + ms);
     clearTimeout(restTimer);
@@ -216,7 +217,7 @@ export function createExperience(graphPayload, container, options = {}) {
   }
 
   function rest() {
-    restTimer = null;
+    clearTimeout(restTimer);
     if (gesture?.moved) return; // the release schedules the rest
     layout.stop();
     restAt = 0;
@@ -276,7 +277,8 @@ export function createExperience(graphPayload, container, options = {}) {
     const { node, moved } = gesture;
     gesture = null;
     graph.setNodeAttribute(node, "fixed", false);
-    if (moved) runFor(DECAY_MS);
+    if (moved && layout.isSettled()) rest();
+    else if (moved) runFor(DECAY_MS);
     return moved;
   }
 
