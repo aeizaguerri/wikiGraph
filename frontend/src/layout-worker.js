@@ -5,19 +5,16 @@
 // instead of jumping, and a drag never keeps a core busy.
 import { createSolver } from "./solver.js";
 
-// A small graph settles within a few frames: this lets it be seen doing so.
-const MIN_RUN_MS = 800;
-
 let solver = null;
 let settledMove = 0;
-let pace = null; // { steps, ms } solved per frame
+let pace = null; // see PACE in layout.js
 let running = false;
 let frameWanted = false;
 let scheduled = false;
 let sinceFrame = 0; // iterations since the last frame went out
 let spent = 0; // milliseconds solved since the last frame went out
 let last = null; // the positions the last frame carried
-let startedAt = 0;
+let solved = 0; // iterations since the run started
 let run = 0; // tags frames so the page can drop ones from a replaced run
 
 // A MessageChannel yields to the worker's queue without setTimeout clamping.
@@ -38,6 +35,7 @@ function loop() {
     solver.step();
     spent += performance.now() - start;
     sinceFrame++;
+    solved++;
   }
   if (frameWanted && frameSolved()) sendFrame();
   if (running && !frameSolved()) schedule();
@@ -51,7 +49,7 @@ function sendFrame() {
   const now = { x: solver.x.slice(), y: solver.y.slice() };
   // A settled run stops solving until the page asks for another frame.
   const settled =
-    performance.now() - startedAt > MIN_RUN_MS && motion(now) / sinceFrame < settledMove;
+    solved >= pace.least && motion(now) / sinceFrame < settledMove;
   if (settled) running = false;
   frameWanted = false;
   sinceFrame = 0;
@@ -85,7 +83,7 @@ self.onmessage = ({ data }) => {
       frameWanted = false;
       sinceFrame = 0;
       spent = 0;
-      startedAt = performance.now();
+      solved = 0;
       running = true;
       schedule();
       break;

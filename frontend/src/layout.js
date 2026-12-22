@@ -14,11 +14,13 @@ const GRID = 48;
 // hardly move, so a local run needs a finer test to let the leaves arrive.
 const SETTLED_MOVE = 0.003;
 const LOCAL_SETTLED_MOVE = 0.0003;
-// Solver iterations per drawn frame. Drawing a big graph whole costs more than
-// an iteration, so there each frame carries several.
-const PACE = { steps: 3, ms: 4 };
+// How many iterations a drawn frame carries (or fewer, when they take over
+// `ms`), and how many a run makes before it may settle. A small graph settles
+// in no time and should be seen doing so. Drawing a big graph whole costs more
+// than an iteration, so there each frame carries several.
 const BIG_GRAPH = 1000;
-const BIG_PACE = { steps: 5, ms: Infinity };
+const PACE = { steps: 3, ms: 4, least: 150 };
+const BIG_PACE = { steps: 5, ms: Infinity, least: 30 };
 // How coarsely the solver groups far nodes. Coarse is twice as fast and a big
 // graph settles just as ordered.
 const FINE_THETA = 0.5;
