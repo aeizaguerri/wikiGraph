@@ -58,6 +58,8 @@ function replaceUrl(params) {
 }
 
 function merge(patch) {
+  // Progress events repeat the same counts several times a second.
+  if (Object.entries(patch).every(([key, value]) => shown[key] === value)) return;
   Object.assign(shown, patch);
   render();
 }
@@ -149,7 +151,8 @@ function mountExperience(payload) {
     window.__wikigraph = experience;
   }
   replaceUrl({ color: chosenLens });
-  merge({
+  // The graph itself changed, even when its counts did not.
+  Object.assign(shown, {
     seed: payload.seed,
     depth: payload.depth,
     crawled: payload.crawled,
@@ -158,6 +161,7 @@ function mountExperience(payload) {
     communities: payload.communityCount,
     truncated: payload.truncated,
   });
+  render();
 }
 
 function stateFields(state) {

@@ -1,6 +1,6 @@
 """v2 Ticket 08 — physics contract: settle once, drag re-heat, real rest.
 
-The graph animates once into place (FA2 web-worker settle), then comes fully
+The graph animates once into place (the web-worker settle), then comes fully
 to rest: nothing moves while untouched, the first real drag movement re-heats
 the layout and the burst decays back to stillness by itself. A selection
 click never disturbs a settled graph (``test_graph_selection.py``).

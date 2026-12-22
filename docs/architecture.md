@@ -130,12 +130,16 @@ The frontend is plain JavaScript built with Vite. Its files are in [`frontend/sr
 | `wikipedia.js` | Reads Wikipedia from the browser for the landing: the seed parser, title suggestions from both editions, and the 40-article preview. |
 | `preview-graph.js` | Draws the landing preview as a radial SVG graph. |
 | `recent.js` | The last ten searches, kept in the browser's `localStorage`. |
-| `experience.js` | The Sigma.js graph view: force layout, hover and pin selection, dragging, and touch gestures. |
+| `experience.js` | The Sigma.js graph view: when the layout runs and rests, live updates, hover and pin selection, dragging, and touch gestures. |
+| `layout.js` | Runs the layout: picks which nodes may move, and draws the positions the worker sends back. |
+| `layout-worker.js`, `solver.js` | The ForceAtlas2 solver and the Web Worker that iterates it until the graph settles. |
 | `graph-style.js` | Colors by community or by crawl level, node size by degree, and Wikipedia links. |
 
 The landing preview is the only place the browser talks to Wikipedia, and it is best effort. Creating a graph never waits for it, and the backend decides whether the article exists.
 
-While a run is in progress, the page fetches `/preview` after each progress event and updates the graph in place. The page keeps the camera and the existing node positions.
+While a run is in progress, the page fetches `/preview` after each progress event and updates the graph in place. The page keeps the camera and the existing node positions, and starts each new article beside its neighbours.
+
+One solver drives every motion. Opening a graph or adding articles to it moves all nodes. Dragging a node moves only its neighbours: the rest of the layout stays put and still pushes and pulls them. A run ends when the nodes stop moving, with a time limit as a fallback, so a graph at rest uses no CPU. The view does not rescale during a drag.
 
 `npm --prefix frontend run build` writes the bundle to `src/wikigraph/static/`, and that output is committed. FastAPI serves it locally, and Cloudflare serves it in production.
 
