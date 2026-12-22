@@ -41,6 +41,10 @@ const DRAG_TRIGGER_PX = 5;
 // How far from its neighbours' centre a new article starts, as a share of
 // the layout's extent.
 const NEW_NODE_JITTER = 0.02;
+// The first layout scatters the articles with this many links and starts the
+// others beside them, which halves the work left for the solver. A graph
+// without any stays scattered.
+const HUB_DEGREE = 10;
 
 // Spotlight (ticket 09): hover previews, click pins. Incident edges darken
 // at base thickness; everything else fades toward the paper.
@@ -113,6 +117,8 @@ function toGraph(graphPayload, rng) {
 export function createExperience(graphPayload, container, options = {}) {
   const rng = mulberry32(42);
   const graph = toGraph(graphPayload, rng);
+  const small = graph.filterNodes((node) => graph.degree(node) < HUB_DEGREE);
+  if (small.length < graph.order) placeNear(small);
 
   // Spotlight focus state: a reducer recipe, not an overlay pass. The node
   // and edge reducers below are driven entirely by `spotlightNode`.
@@ -392,8 +398,8 @@ export function createExperience(graphPayload, container, options = {}) {
     onSelection(null);
   });
 
-  // New articles start beside the neighbours they already have, so a growing
-  // graph only needs a short whole-graph run to fold them in.
+  // Articles start beside the neighbours that already have a place, so the
+  // whole-graph run that follows only needs to fold them in.
   function placeNear(added) {
     const pending = new Set(added);
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;

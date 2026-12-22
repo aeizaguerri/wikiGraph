@@ -12,7 +12,7 @@ const GRID = 48;
 // A run has settled when its free nodes move, on average, less than this
 // share of the layout's radius per iteration. After a drag most neighbours
 // hardly move, so a local run needs a finer test to let the leaves arrive.
-const SETTLED_MOVE = 0.003;
+const SETTLED_MOVE = 0.005;
 const LOCAL_SETTLED_MOVE = 0.0003;
 // How many iterations a drawn frame carries (or fewer, when they take over
 // `ms`), and how many a run makes before it may settle. A small graph settles
