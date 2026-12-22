@@ -45,8 +45,8 @@ export function createLayout(graph, sigma, onSettled) {
   let index = new Map(); // node -> its slot in the solver's arrays
   let moving = new Map(); // node -> slot, for the nodes this run moves
   let frame = 0;
-  // A local run repaints only what moves (see `place`): these nodes and
-  // their edges.
+  // A local run repaints only what moved since the last paint (see `place`):
+  // these nodes and their edges.
   let local = false;
   let touchedNodes = new Set();
   let touchedEdges = new Set();
@@ -74,7 +74,12 @@ export function createLayout(graph, sigma, onSettled) {
 
   function apply({ x, y }) {
     if (local) {
-      for (const [node, slot] of moving) place(node, x[slot], y[slot]);
+      // A tenth of a pixel, in graph units.
+      const still = 0.1 / sigma.getGraphToViewportRatio();
+      for (const [node, slot] of moving) {
+        const at = graph.getNodeAttributes(node);
+        if (Math.hypot(at.x - x[slot], at.y - y[slot]) > still) place(node, x[slot], y[slot]);
+      }
       repaint();
       return;
     }
@@ -99,7 +104,6 @@ export function createLayout(graph, sigma, onSettled) {
     const attrs = graph.getNodeAttributes(node);
     attrs.x = x;
     attrs.y = y;
-    if (touchedNodes.has(node)) return;
     touchedNodes.add(node);
     graph.forEachEdge(node, (edge) => touchedEdges.add(edge));
   }
@@ -112,6 +116,8 @@ export function createLayout(graph, sigma, onSettled) {
         partialGraph: { nodes: [...touchedNodes], edges: [...touchedEdges] },
         skipIndexation: indexed,
       });
+      touchedNodes.clear();
+      touchedEdges.clear();
     });
   }
 
