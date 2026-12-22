@@ -20,7 +20,7 @@ const LOCAL_SETTLED_MOVE = 0.0003;
 // than an iteration, so there each frame carries several.
 const BIG_GRAPH = 1000;
 const PACE = { steps: 3, ms: 4, least: 150 };
-const BIG_PACE = { steps: 5, ms: Infinity, least: 30 };
+const BIG_PACE = { steps: 8, ms: Infinity, least: 30 };
 // How coarsely the solver groups far nodes. Coarse is twice as fast and a big
 // graph settles just as ordered.
 const FINE_THETA = 0.5;
