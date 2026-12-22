@@ -292,6 +292,10 @@ export function createExperience(graphPayload, container, options = {}) {
   // against the GPU picking buffer. While a node is held sigma never pans,
   // and a drag must not end as a click that selects.
   const mouseCaptor = sigma.getMouseCaptor();
+  // Sigma reads the GPU back on every pointer move to find the hovered node.
+  // During a drag that is the held node.
+  const nodeAtPosition = sigma.getNodeAtPosition.bind(sigma);
+  sigma.getNodeAtPosition = (point) => (gesture?.moved ? gesture.node : nodeAtPosition(point));
   let suppressClick = false;
 
   mouseCaptor.on("mousedown", (e) => {
