@@ -1,9 +1,9 @@
 // ForceAtlas2 off the main thread. The page sends a full node/edge matrix
 // (graphology-layout-forceatlas2's own layout) and the worker iterates it
-// until it settles or is told to stop. Positions go back only when the page asks for a frame,
-// and each frame buys at most ITERATIONS_PER_FRAME iterations or FRAME_MS of
-// solving (always at least one iteration): a small graph animates into place
-// instead of jumping, and a drag never keeps a core busy.
+// until it settles or is told to stop. Positions go back only when the page
+// asks for a frame, and each frame carries `steps` iterations, or fewer when
+// they take over `ms`: a small graph animates into place instead of jumping,
+// and a drag never keeps a core busy.
 import iterate from "graphology-layout-forceatlas2/iterate.js";
 
 const PPN = 10; // floats per node in the FA2 matrix
@@ -11,8 +11,6 @@ const PPE = 3; // floats per edge: source, target, weight
 const X = 0;
 const Y = 1;
 const FIXED = 9;
-const ITERATIONS_PER_FRAME = 3;
-const FRAME_MS = 4;
 // A small graph settles within a few frames: this lets it be seen doing so.
 const MIN_RUN_MS = 800;
 
@@ -20,6 +18,7 @@ let nodes = null;
 let edges = null;
 let settings = null;
 let settledMove = 0;
+let pace = null; // { steps, ms } solved per frame
 let running = false;
 let frameWanted = false;
 let scheduled = false;
@@ -42,21 +41,24 @@ function schedule() {
 function loop() {
   scheduled = false;
   if (!running) return;
-  if (sinceFrame < ITERATIONS_PER_FRAME && spent < FRAME_MS) {
+  if (!frameSolved()) {
     const start = performance.now();
     iterate(settings, nodes, edges);
     spent += performance.now() - start;
     sinceFrame++;
   }
-  if (frameWanted) sendFrame();
-  if (sinceFrame < ITERATIONS_PER_FRAME && spent < FRAME_MS) schedule();
+  if (frameWanted && frameSolved()) sendFrame();
+  if (running && !frameSolved()) schedule();
+}
+
+function frameSolved() {
+  return sinceFrame >= pace.steps || spent >= pace.ms;
 }
 
 function sendFrame() {
   const xy = positions();
   // A settled run stops solving until the page asks for another frame.
   const settled =
-    sinceFrame > 0 &&
     performance.now() - startedAt > MIN_RUN_MS &&
     motion(xy) / sinceFrame < settledMove;
   if (settled) running = false;
@@ -96,7 +98,7 @@ function motion(xy) {
 self.onmessage = ({ data }) => {
   switch (data.type) {
     case "start":
-      ({ nodes, edges, settings, settledMove, run } = data);
+      ({ nodes, edges, settings, settledMove, pace, run } = data);
       frameWanted = false;
       sinceFrame = 0;
       spent = 0;

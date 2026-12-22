@@ -22,6 +22,11 @@ const GRID = 48;
 // hardly move, so a local run needs a finer test to let the leaves arrive.
 const SETTLED_MOVE = 0.003;
 const LOCAL_SETTLED_MOVE = 0.0003;
+// Solver iterations per drawn frame. Drawing a big graph whole costs more than
+// an iteration, so there each frame carries several.
+const PACE = { steps: 3, ms: 4 };
+const BIG_GRAPH = 1000;
+const BIG_PACE = { steps: 5, ms: Infinity };
 // Most a dragged node strengthens its pull on its neighbours (see `pin`).
 const MAX_PULL = 2.5;
 
@@ -30,7 +35,9 @@ export function settingsFor(order, solved = order) {
     ...FA2_DEFAULTS,
     ...forceAtlas2.inferSettings(order),
     // Barnes-Hut keeps a 5,000-node iteration near 20 ms instead of 200.
-    barnesHutOptimize: solved > 1000,
+    barnesHutOptimize: solved > BIG_GRAPH,
+    // Twice as fast as the default 0.5, and the settled order is as good.
+    barnesHutTheta: 1.2,
   };
 }
 
@@ -182,6 +189,7 @@ export function createLayout(graph, sigma, onSettled) {
         edges,
         settings: settingsFor(graph.order, order),
         settledMove: local ? LOCAL_SETTLED_MOVE : SETTLED_MOVE,
+        pace: !local && graph.order > BIG_GRAPH ? BIG_PACE : PACE,
       },
       [nodes.buffer, edges.buffer],
     );
