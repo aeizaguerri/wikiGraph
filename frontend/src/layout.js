@@ -78,17 +78,14 @@ export function createLayout(graph, sigma, onSettled) {
       repaint();
       return;
     }
-    graph.updateEachNodeAttributes(
-      (node, attrs) => {
-        const slot = moving.get(node);
-        if (slot !== undefined) {
-          attrs.x = x[slot];
-          attrs.y = y[slot];
-        }
-        return attrs;
-      },
-      { attributes: ["x", "y"] },
-    );
+    // Written in place: a position event would re-run every node's reducer,
+    // while processing alone picks up the new positions.
+    for (const [node, slot] of moving) {
+      const attrs = graph.getNodeAttributes(node);
+      attrs.x = x[slot];
+      attrs.y = y[slot];
+    }
+    sigma.refresh({ partialGraph: {}, schedule: true });
   }
 
   // Sigma answers every position event by reprocessing all 5,000 nodes and
