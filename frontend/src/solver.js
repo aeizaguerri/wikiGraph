@@ -9,6 +9,10 @@
 
 const REPULSION = 10;
 const GRAVITY = 0.05;
+// Repulsion stops growing below this distance (a settled layout is hundreds of
+// units wide). Leaves of one hub drift onto the same spot, and 1/distance
+// would then throw them out of the layout.
+const MIN_DISTANCE = 1;
 const MAX_DEPTH = 32; // nodes closer than this can split share one cell
 
 // Math.hypot guards against overflow and is several times slower.
@@ -49,7 +53,6 @@ export function createSolver({ x, y, mass, fixed, links, theta, slowDown }) {
 
   function addMass(cell, px, py, m) {
     const total = cellMass[cell] + m;
-    // Exact for a lone node: rounding would make it repel itself.
     centerX[cell] += (px - centerX[cell]) * (m / total);
     centerY[cell] += (py - centerY[cell]) * (m / total);
     cellMass[cell] = total;
@@ -110,11 +113,9 @@ export function createSolver({ x, y, mass, fixed, links, theta, slowDown }) {
         cell = firstChild[cell];
         continue;
       }
-      if (squared > 0) {
-        const factor = cellMass[cell] / squared;
-        sumX += dx * factor;
-        sumY += dy * factor;
-      }
+      const factor = cellMass[cell] / Math.max(squared, MIN_DISTANCE ** 2);
+      sumX += dx * factor;
+      sumY += dy * factor;
       cell = next[cell];
     }
     forceX[i] = mass[i] * (REPULSION * sumX - GRAVITY * px);

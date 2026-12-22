@@ -62,8 +62,18 @@ test("fixed and pinned nodes stay put while the others follow", () => {
   assert.ok(distance(solver, 0, 2) < behind);
 });
 
-test("nodes at one place, or alone, never leave the number line", () => {
-  const same = { x: new Float64Array(62).fill(0.1), y: new Float64Array(62).fill(0.3) };
-  const solver = run(twoStars(30, same), 50);
-  assert.ok(solver.x.every(Number.isFinite) && solver.y.every(Number.isFinite));
+test("nodes a hair apart do not throw each other out of the layout", () => {
+  for (const gap of [0, 1e-3, 1e-9]) {
+    const solver = run(twoStars(100), 200);
+    const farthest = () => Math.max(...solver.x.map((x, i) => Math.hypot(x, solver.y[i])));
+    const before = farthest();
+    for (const [a, b] of [[0, 1], [2, 4]]) {
+      solver.x[a] = solver.x[b] + gap;
+      solver.y[a] = solver.y[b];
+    }
+    for (let i = 0; i < 50; i++) {
+      solver.step();
+      assert.ok(farthest() < 2 * before, `gap ${gap}, step ${i}: ${farthest()} from ${before}`);
+    }
+  }
 });
