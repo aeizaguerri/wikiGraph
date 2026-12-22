@@ -50,6 +50,7 @@ export function createLayout(graph, sigma, onSettled) {
   let local = false;
   let touchedNodes = new Set();
   let touchedEdges = new Set();
+  let edgesOf = new Map(); // node -> its edges, looked up once per run
   let paintFrame = 0;
   let indexed = true;
   let heldFrom = 0; // how far from the centre this run's first pin found its node
@@ -105,7 +106,9 @@ export function createLayout(graph, sigma, onSettled) {
     attrs.x = x;
     attrs.y = y;
     touchedNodes.add(node);
-    graph.forEachEdge(node, (edge) => touchedEdges.add(edge));
+    let edges = edgesOf.get(node);
+    if (!edges) edgesOf.set(node, (edges = graph.edges(node)));
+    for (const edge of edges) touchedEdges.add(edge);
   }
 
   // Pointer moves and solver frames both end here: draw once per frame.
@@ -130,6 +133,7 @@ export function createLayout(graph, sigma, onSettled) {
     local = Boolean(options.local);
     touchedNodes = new Set();
     touchedEdges = new Set();
+    edgesOf = new Map();
     const exact = [];
     const free = new Set();
     graph.forEachNode((node) => {
