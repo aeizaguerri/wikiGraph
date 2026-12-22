@@ -8,7 +8,7 @@
 
 // A local run sees the far graph as a GRID x GRID raster of cells, each one
 // standing in for its nodes with their summed mass (the Barnes-Hut idea).
-const GRID = 48;
+const GRID = 24;
 // A run has settled when its free nodes move, on average, less than this
 // share of the layout's radius per iteration. After a drag most neighbours
 // hardly move, so a local run needs a finer test to let the leaves arrive.
