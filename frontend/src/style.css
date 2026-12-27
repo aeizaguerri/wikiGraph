@@ -143,6 +143,24 @@ body { background: var(--paper); }
 .app-logo-node { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
 .app-logo-root { fill: var(--ink); }
 
+/* The source link sits in the top right corner, level with the logo. */
+.app-source {
+  position: absolute;
+  top: calc(var(--space-7) - (var(--control-h-compact) - var(--logo-size)) / 2);
+  right: var(--space-5);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: var(--control-h-compact);
+  height: var(--control-h-compact);
+  color: var(--ink);
+  border-radius: var(--radius);
+}
+.app-source:hover { background: var(--surface-active); }
+.app-source:focus-visible { outline: var(--ring-w) solid var(--focus); outline-offset: var(--ring-offset); }
+.app-source svg { width: var(--logo-size); height: var(--logo-size); fill: currentColor; }
+.app[data-view="graph"] .app-source { top: var(--space-5); }
+
 .landing-intro h1 {
   margin: 0;
   font-size: var(--text-headline);
@@ -419,6 +437,7 @@ body { background: var(--paper); }
   .app-panel { order: 1; }
   .landing-map { order: 2; }
   .landing-recent { order: 3; margin: 0 var(--space-4) var(--space-6); }
+  .app-source { top: calc(var(--space-6) - (var(--control-h-compact) - var(--logo-size)) / 2); right: var(--space-4); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -646,7 +665,9 @@ body { background: var(--paper); }
     order: 1;
     padding: var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--hairline);
+    padding-right: calc(var(--space-4) + var(--control-h-compact) + var(--space-2));
   }
+  .app[data-view="graph"] .app-source { top: var(--space-2); }
   .app[data-view="graph"] .landing-recent { order: 2; margin: var(--space-4) var(--space-4) 0; }
   .details-head { order: 3; padding: var(--space-3) var(--space-4); }
   .details-facts { display: none; }
